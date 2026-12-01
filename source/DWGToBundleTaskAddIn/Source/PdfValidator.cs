@@ -75,6 +75,62 @@ namespace DWGToBundleTaskAddIn
             finally { try { File.Delete(report); } catch { } }
         }
 
+        // Some archives rewrite PDF metadata. Compare the visible pages and the entire
+        // paper separately, including pixel dimensions, margins, orientation and order.
+        internal static void RequireSamePages(string original, string archived, string gs, string scratch, int budget)
+        {
+            string root = Directory.CreateDirectory(Path.Combine(scratch, "compare-" + Guid.NewGuid().ToString("N"))).FullName;
+            var timer = Stopwatch.StartNew();
+            try
+            {
+                foreach (string box in new[] { "", "-dUseCropBox " })
+                {
+                    string[] first = RenderPages(original, "a", root, gs, box, timer, budget);
+                    string[] second = RenderPages(archived, "b", root, gs, box, timer, budget);
+                    if (first.Length == 0 || first.Length != second.Length)
+                        throw new InvalidDataException("В архивном PDF изменилось число страниц.");
+                    for (int i = 0; i < first.Length; i++)
+                        if (first[i] != second[i]) throw new InvalidDataException("Отличается архивная страница " + (i + 1) + ".");
+                }
+            }
+            finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+        }
+
+        private static string[] RenderPages(string pdf, string prefix, string directory, string gs,
+            string box, Stopwatch timer, int budget)
+        {
+            string pattern = Path.Combine(directory, prefix + "-%08d.png");
+            var psi = new ProcessStartInfo(gs, "-q -dSAFER -dBATCH -dNOPAUSE -dPDFSTOPONERROR -dPDFSTOPONWARNING " +
+                box + "-sDEVICE=png16m -r300 -sOutputFile=" + Quote(pattern) + " -f " + Quote(Path.GetFullPath(pdf)))
+                { UseShellExecute = false, CreateNoWindow = true };
+            using (var p = Process.Start(psi))
+            {
+                int remaining = (int)Math.Max(0L, budget - timer.ElapsedMilliseconds);
+                if (!p.WaitForExit(remaining))
+                {
+                    try { p.Kill(); p.WaitForExit(5000); } catch { }
+                    throw new TimeoutException("Истёк таймаут сравнения архивного PDF.");
+                }
+                if (p.ExitCode != 0) throw new InvalidDataException("Ghostscript не смог отрисовать PDF для сравнения.");
+            }
+            string[] paths = Directory.GetFiles(directory, prefix + "-*.png");
+            Array.Sort(paths, StringComparer.Ordinal);
+            var hashes = new List<string>();
+            foreach (string page in paths)
+            {
+                hashes.Add(PdfPublication.Hash(page));
+                File.Delete(page);
+            }
+            return hashes.ToArray();
+        }
+
+        internal static void RequirePageCount(int pages, string report)
+        {
+            int expected;
+            if (!File.Exists(report) || !int.TryParse(File.ReadAllText(report), out expected) || expected < 1 || pages != expected)
+                throw new InvalidDataException("Число страниц готового PDF не подтверждено списком листов текущего запуска.");
+        }
+
         // Fail closed: no pages, an unreadable report, or any white page rejects the whole PDF.
         internal static int ParseCoverage(string report)
         {

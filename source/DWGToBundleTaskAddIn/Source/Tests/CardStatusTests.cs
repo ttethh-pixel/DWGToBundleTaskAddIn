@@ -8,14 +8,14 @@ internal static class CardStatusTests
     static void Check(bool ok, string name) { if(!ok) throw new Exception(name); count++; Console.WriteLine("PASS card " + name); }
     static void Fails(FakeVault vault, string name)
     {
-        try { SourcePdfStatus.MarkRejected(vault,42,7); }
+        try { SourcePdfStatus.MarkRejected(vault,42,7,"pdf"); }
         catch(InvalidOperationException) { Check(true,name); return; }
         throw new Exception("Unexpected card success: " + name);
     }
     public static int Run()
     {
-        var v=new FakeVault(); SourcePdfStatus.MarkRejected(v,42,7);
-        Check(v.WrittenFile==42 && v.WrittenVar==9 && (int)v.WrittenValue==0,"writes 0 on original ID");
+        var v=new FakeVault(); SourcePdfStatus.MarkRejected(v,42,7,"pdf");
+        Check(v.WrittenFile==42 && v.WrittenVar==9 && (string)v.WrittenValue=="0","writes 0 on original ID");
         Check(v.WrittenFlags==(int)EdmBatchFlags.EdmBatch_AllConfigs,"all configurations");
         Check(v.Verified==2 && v.Closed,"read back and close");
         v=new FakeVault{MissingFile=true}; Fails(v,"missing original"); Check(!v.Committed,"missing original no write");
@@ -26,6 +26,11 @@ internal static class CardStatusTests
         v=new FakeVault{ReturnedValue=1}; Fails(v,"readback differs"); Check(v.Closed,"reader closed on failure");
         v=new FakeVault{ReadFound=false}; Fails(v,"missing card value");
         v=new FakeVault{ThrowOnCommit=true}; Fails(v,"permission error");
+        v=new FakeVault{ReturnedValue="1"};
+        SourcePdfStatus.MarkAccepted(v,42,7,"pdf");
+        Check((string)v.WrittenValue=="1" && v.Verified==2,"accepted value verified");
+        Check(Cfg.TransitionValue("")=="" && Cfg.TransitionValue("  ")=="","empty disables transition");
+        Check(Cfg.TransitionValue(null)==Cfg.DefTransition,"missing setting uses default");
         return count;
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using EPDM.Interop.epdm;
 
 namespace DWGToBundleTaskAddIn
@@ -7,7 +8,51 @@ namespace DWGToBundleTaskAddIn
     internal sealed class PdmPdfArchive : IPdfArchive
     {
         private readonly IEdmVault11 _vault;
-        internal PdmPdfArchive(IEdmVault11 vault) { _vault = vault; }
+        private readonly int _sourceId;
+        internal PdmPdfArchive(IEdmVault11 vault, int sourceId) { _vault = vault; _sourceId = sourceId; }
+
+        private const string Owners = "DWGToBundleTaskAddIn.PdfOwners";
+
+        private void RecordOwner(int pdfId)
+        {
+            var dictionary = _vault.GetDictionary(Owners, true);
+            string owner = _sourceId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!dictionary.LongTestAndSetAt(pdfId, owner))
+            {
+                string current;
+                if (!dictionary.LongGetAt(pdfId, out current) || current != owner)
+                    throw new IOException("PDF уже принадлежит другому исходнику. ID PDF=" + pdfId);
+            }
+        }
+
+        private void RequireOwner(IEdmFile5 file, ArchivePdf pdf)
+        {
+            var dictionary = _vault.GetDictionary(Owners, true);
+            string owner;
+            if (dictionary.LongGetAt(pdf.Id, out owner))
+            {
+                if (owner == _sourceId.ToString(System.Globalization.CultureInfo.InvariantCulture)) return;
+                throw new IOException("Путь PDF занят исходником ID=" + owner + ". Выберите уникальный шаблон с <SourceId>.");
+            }
+
+            // Older releases stored ownership only in the PDF -> drawing references.
+            var tree = file.GetReferenceTree(pdf.FolderId, pdf.Version);
+            var sources = new List<int>();
+            if (tree != null)
+            {
+                string project = null;
+                var pos = tree.GetFirstChildPosition(ref project, true, false, pdf.Version);
+                while (pos != null && !pos.IsNull)
+                {
+                    var child = tree.GetNextChild(pos);
+                    if (child.FileID == _sourceId || string.Equals(Path.GetExtension(child.Name), ".dwg", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(Path.GetExtension(child.Name), ".dxf", StringComparison.OrdinalIgnoreCase))
+                        sources.Add(child.FileID);
+                }
+            }
+            PdfOwnership.RequireLegacyOwner(sources, _sourceId);
+            RecordOwner(pdf.Id);
+        }
 
         public ArchivePdf Find(string output)
         {
@@ -33,17 +78,7 @@ namespace DWGToBundleTaskAddIn
                 parent = _vault.GetFolderFromPath(directory);
             }
             if (parent == null || !parent.HasRightsEx(8)) throw new UnauthorizedAccessException("Нет прав добавить PDF в " + directory);
-            // Add() вызывается только когда PDM не знает о файле (Save->Find вернул null).
-            // Если по пути результата на диске агента всё же лежит файл, это осиротевшая
-            // рабочая копия: PDF был удалён из архива пользователем, но локальный файл не
-            // снесён, и он блокирует BatchAdd. Такой НЕотслеживаемый файл безопасно убрать.
-            // Отслеживаемый PDM-файл сюда попасть не может — он идёт веткой обновления версии.
-            if (File.Exists(output))
-            {
-                if (Find(output) != null)
-                    throw new IOException("PDM уже содержит PDF по пути результата (ожидалось обновление версии): " + output);
-                RemoveUntrackedLocal(output);
-            }
+            PdfPublication.RequireFreeLocalPath(output);
             var add = (IEdmBatchAdd)_vault.CreateUtility(EdmUtility.EdmUtil_BatchAdd);
             add.AddFileFromPath(validatedPdf, parent.ID);
             EdmFileInfo[] added = null;
@@ -54,40 +89,8 @@ namespace DWGToBundleTaskAddIn
                 foreach (var item in added)
                     if (item.mlFileID == result.Id && item.mlFolderID == parent.ID) found = true;
             if (!found) throw new IOException("CommitAdd не подтвердил ожидаемый PDF: " + output);
+            RecordOwner(result.Id);
             return result;
-        }
-
-        // Удаляет НЕотслеживаемый PDM локальный файл, оставшийся после удаления PDF из
-        // архива. Сначала снимает read-only, при неудаче переносит в карман pdf-recovery,
-        // чтобы BatchAdd не натыкался на прежнюю копию. Если убрать не удалось — понятная
-        // ошибка с путём для ручной чистки (в архив при этом ничего не пишется).
-        private static void RemoveUntrackedLocal(string output)
-        {
-            try { File.SetAttributes(output, FileAttributes.Normal); } catch { }
-            try
-            {
-                File.Delete(output);
-                Logger.Log("Удалён осиротевший локальный PDF вне PDM: " + output, Logger.LogLevel.Warning);
-                return;
-            }
-            catch (IOException deleteError)
-            {
-                string recovery = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "DWGToBundleTaskAddIn", "pdf-recovery");
-                try
-                {
-                    Directory.CreateDirectory(recovery);
-                    string move = Path.Combine(recovery, DateTime.Now.ToString("yyyyMMdd-HHmmss-") +
-                        Path.GetFileName(output));
-                    File.Move(output, move);
-                    Logger.Log("Осиротевший локальный PDF перемещён в " + move + " (не удалялся: " +
-                        deleteError.Message + ")", Logger.LogLevel.Warning);
-                    return;
-                }
-                catch { }
-                throw new IOException("Не удалось убрать локальный PDF вне PDM, он блокирует добавление: " +
-                    output + ". Удалите его вручную. " + deleteError.Message, deleteError);
-            }
         }
 
         // IEdmBatchAdd.CommitAdd возвращает ЧИСЛО добавленных объектов (1 = успех),
@@ -114,6 +117,7 @@ namespace DWGToBundleTaskAddIn
         {
             var file = Get(pdf);
             if (file.IsLocked || file.CurrentVersion != pdf.Version) throw new IOException("PDF занят или изменился перед обновлением.");
+            RequireOwner(file, pdf);
             // LockFile does not guarantee that this agent already has the latest bytes.
             object version = 0;
             object folder = pdf.FolderId;

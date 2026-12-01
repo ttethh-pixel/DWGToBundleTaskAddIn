@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -21,6 +21,7 @@ namespace DWGToBundleTaskAddIn
         private IEdmTaskInstance _instance;
 
         private string _bat, _acc, _gs, _outTpl, _errLog, _script, _prefix, _suffix, _statusVar, _transition;
+        private bool _embedded;
         private int _timeoutMin;
         private bool _linkPdfToSource = true; // связывать PDF с исходным DWG (Связанные файлы PDM)
 
@@ -32,6 +33,7 @@ namespace DWGToBundleTaskAddIn
             public int SourceFolderId;
             public string SourcePath;
             public string OutputPath;     // итоговый путь в архиве (.pdf)
+            public int SourceVersion;
             public string TempPdf;        // локальный временный PDF для AddFileFromPath
             public bool Success;
             public string Error;
@@ -61,6 +63,7 @@ namespace DWGToBundleTaskAddIn
                     _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneOK, 0, "Net DWG/DXF faylov dlya obrabotki.", Type.Missing);
                     return;
                 }
+                PlanOutputs(files);
                 _instance.SetProgressRange(files.Count, 0, "Start...");
                 int done = 0;
                 foreach (var f in files)
@@ -147,46 +150,62 @@ namespace DWGToBundleTaskAddIn
             return s;
         }
 
-        // Сервер обязан конвертировать ФАКТИЧЕСКИ последнюю версию DWG/DXF, на которой
-        // запущена задача. Раньше использовалось сравнение CurrentVersion с номером
-        // локального файла (GetLocalVersionNo): оно ненадёжно — локальный кэш агента может
-        // числиться актуальным, а байты на диске оставаться от прежней версии, из-за чего
-        // PDF строился по устаревшему чертежу. Теперь всегда принудительно выкачиваем
-        // текущую (последнюю) версию поверх локальной копии перед конвертацией.
-        private void GetLatestVersions(EdmCmd poCmd, List<FileItem> files)
+        private IEdmFile5 CheckedInSource(FileItem f)
         {
+            var file = _vault.GetObject(EdmObjectType.EdmObject_File, f.SourceFileId) as IEdmFile5;
+            if (file == null) throw new IOException("Исходник отсутствует в PDM.");
+            file.Refresh();
+            if (file.IsLocked || file.CurrentVersion < 1)
+                throw new IOException("Для конвертации требуется зарегистрированная версия DWG/DXF.");
+            if (f.SourceVersion != 0 && file.CurrentVersion != f.SourceVersion)
+                throw new IOException("Версия исходного чертежа изменилась. Повторите задачу для новой версии.");
+            return file;
+        }
+
+        private void PlanOutputs(List<FileItem> files)
+        {
+            var outputs = new List<KeyValuePair<string, int>>();
             foreach (var f in files)
             {
-                var file = _vault.GetObject(EdmObjectType.EdmObject_File, f.SourceFileId) as IEdmFile5;
-                if (file == null) continue;
-                try { file.Refresh(); } catch { }
-                int folderId = f.SourceFolderId;
-                string local = file.GetLocalPath(folderId);
-                if (file.IsLocked)
-                {
-                    // Исходник снят с регистрации — рабочую копию не затираем, конвертируем как есть.
-                    Logger.Log("GetLatestVersions: " + Path.GetFileName(local) +
-                        " извлечён (check-out) — принудительная выкачка пропущена.");
-                    f.SourcePath = local;
-                    continue;
-                }
                 try
                 {
-                    if (File.Exists(local)) { File.SetAttributes(local, FileAttributes.Normal); File.Delete(local); }
-                    object version = 0;            // 0 = последняя зафиксированная версия
-                    object folder = folderId;
-                    file.GetFileCopy(poCmd.mlParentWnd, ref version, ref folder,
-                        (int)EdmGetFlag.EdmGet_Simple, Path.GetFileName(local));
-                    Logger.Log("GetLatestVersions: выкачана последняя версия " +
-                        Path.GetFileName(local) + " v" + file.CurrentVersion + ".");
+                    f.SourceVersion = CheckedInSource(f).CurrentVersion;
+                    f.OutputPath = ParseOutputPath(f.SourceFileId, f.SourceFolderId, _outTpl);
+                    outputs.Add(new KeyValuePair<string, int>(f.OutputPath, f.SourceFileId));
                 }
-                catch (Exception ex)
-                {
-                    Logger.Log("GetLatestVersions " + Path.GetFileName(local) + ": " + ex.Message,
-                        Logger.LogLevel.Warning);
-                }
-                f.SourcePath = file.GetLocalPath(folderId);
+                catch (Exception ex) { f.Error = ex.Message; }
             }
+            var conflicts = PdfOwnership.ConflictingPaths(outputs);
+            foreach (var f in files)
+                if (conflicts.Contains(f.OutputPath))
+                    f.Error = "Два исходника дают один PDF: " + f.OutputPath + ". Добавьте <SourceId> в шаблон пути.";
+        }
+
+        private void GetSourceVersion(EdmCmd command, FileItem f, string temp)
+        {
+            var file = CheckedInSource(f);
+            object version = f.SourceVersion;
+            object directory = temp + Path.DirectorySeparatorChar;
+            string snapshot = Guid.NewGuid().ToString("N") + Path.GetExtension(f.SourcePath);
+            file.GetFileCopy(command.mlParentWnd, ref version, ref directory, (int)EdmGetFlag.EdmGet_Simple, snapshot);
+            string snapshotPath = Path.Combine(temp, snapshot);
+            string expected;
+            try { expected = PdfPublication.Hash(snapshotPath); }
+            finally { File.SetAttributes(snapshotPath, FileAttributes.Normal); File.Delete(snapshotPath); }
+            string local = file.GetLocalPath(f.SourceFolderId);
+            if (!File.Exists(local) || PdfPublication.Hash(local) != expected)
+            {
+                if (File.Exists(local) && (File.GetAttributes(local) & FileAttributes.ReadOnly) == 0)
+                    throw new IOException("Рабочая копия отличается от архивной и доступна для записи: " + local);
+                CheckedInSource(f);
+                object folder = f.SourceFolderId;
+                version = f.SourceVersion;
+                file.GetFileCopy(command.mlParentWnd, ref version, ref folder, (int)EdmGetFlag.EdmGet_Simple, "");
+                if (PdfPublication.Hash(local) != expected)
+                    throw new IOException("Локальная копия не совпадает с архивной версией " + f.SourceVersion);
+            }
+            f.SourcePath = local;
+            CheckedInSource(f);
         }
 
         private bool CheckCancelOrSuspend()
@@ -215,7 +234,7 @@ namespace DWGToBundleTaskAddIn
             _suffix = RepairMojibake(Str(_instance.GetValEx(Cfg.Suffix), Cfg.DefSuffix));
             _errLog = Str(_instance.GetValEx(Cfg.ErrorLog), "");
             _statusVar = Str(_instance.GetValEx(Cfg.StatusVar), Cfg.DefStatusVar);
-            _transition = RepairMojibake(Str(_instance.GetValEx(Cfg.Transition), Cfg.DefTransition));
+            _transition = RepairMojibake(Cfg.TransitionValue(_instance.GetValEx(Cfg.Transition)));
             int t; if (!int.TryParse(Str(_instance.GetValEx(Cfg.TimeoutMin), Cfg.DefTimeout.ToString()), out t)) t = Cfg.DefTimeout;
             _timeoutMin = Math.Max(1, Math.Min(28, t));
             _linkPdfToSource = Str(_instance.GetValEx(Cfg.LinkRefs), "1") != "0";
@@ -225,6 +244,7 @@ namespace DWGToBundleTaskAddIn
             if (string.IsNullOrWhiteSpace(_bat))
             {
                 string engDir;
+                _embedded = true;
                 _bat = EngineExtractor.EnsureEngine(out engDir);
             }
             return !string.IsNullOrWhiteSpace(_bat) && File.Exists(_bat);
@@ -251,6 +271,7 @@ namespace DWGToBundleTaskAddIn
                 Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
                 try
                 {
+                    CheckedInSource(f);
                     SourcePdfStatus.MarkRejected(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
                     f.Error += " В карточку исходника записано " + _statusVar + "=0.";
                 }
@@ -267,29 +288,35 @@ namespace DWGToBundleTaskAddIn
             var elapsed = Stopwatch.StartNew();
             string dir = Path.GetDirectoryName(f.SourcePath);
             string baseName = Path.GetFileNameWithoutExtension(f.SourcePath);
-            string mono = Path.Combine(dir, baseName + "~mono.tmp.pdf");
-            string color = Path.Combine(dir, baseName + ".pdf");
             string perFile = Path.Combine(temp, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(perFile);
+            string outputDir = _embedded ? perFile : dir;
+            string mono = Path.Combine(outputDir, baseName + "~mono.tmp.pdf");
+            string color = Path.Combine(outputDir, baseName + ".pdf");
+            string report = Path.Combine(perFile, "expected-pages.txt");
+            if (!_embedded && (File.Exists(mono) || File.Exists(Path.Combine(dir, baseName + ".run.tmp.scr")) ||
+                Directory.Exists(Path.Combine(dir, baseName + ".parts"))))
+                throw new IOException("Рядом с DWG уже существуют рабочие файлы внешнего сценария.");
             string ghostscript = PdfValidator.ResolveGhostscript(_gs);
             string recovery = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "DWGToBundleTaskAddIn", "pdf-recovery");
             try
             {
-                // Never accept a result left by an earlier conversion.
-                if (File.Exists(mono)) { File.SetAttributes(mono, FileAttributes.Normal); File.Delete(mono); }
                 int code;
                 string log;
-                using (new LocalPdfGuard(color, recovery))
-                    code = RunBat(f.SourcePath, dir, out log);
+                if (_embedded) code = RunBat(f.SourcePath, dir, perFile, report, out log);
+                else using (new LocalPdfGuard(color, recovery))
+                    code = RunBat(f.SourcePath, dir, null, null, out log);
                 Logger.Log(string.Format("bat exit={0} file={1}", code, Path.GetFileName(f.SourcePath)),
                     code == 0 ? Logger.LogLevel.Info : Logger.LogLevel.Warning);
                 if (!string.IsNullOrEmpty(log)) Logger.Log("bat out: " + log.Trim());
                 if (code != 0) throw new InvalidDataException("dwg2pdf.bat: код выхода " + code + ".");
                 int remaining = (int)Math.Max(0, _timeoutMin * 60000L - elapsed.ElapsedMilliseconds);
                 int pages = PdfValidator.Validate(mono, ghostscript, perFile, remaining);
+                if (_embedded) PdfValidator.RequirePageCount(pages, report);
                 Logger.Log("PDF проверен: " + f.SourcePath + ", непустых страниц: " + pages);
-                f.TempPdf = Path.Combine(perFile, Path.GetFileName(f.OutputPath));
+                string finalDir = Directory.CreateDirectory(Path.Combine(perFile, "publish")).FullName;
+                f.TempPdf = Path.Combine(finalDir, Path.GetFileName(f.OutputPath));
                 File.Copy(mono, f.TempPdf, false);
                 f.Success = true; // the only path allowed into AddFiles
             }
@@ -300,7 +327,7 @@ namespace DWGToBundleTaskAddIn
             }
         }
 
-        private int RunBat(string dwg, string workDir, out string output)
+        private int RunBat(string dwg, string workDir, string runDir, string report, out string output)
         {
             var sb = new StringBuilder();
             var args = new StringBuilder();
@@ -317,6 +344,14 @@ namespace DWGToBundleTaskAddIn
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            psi.EnvironmentVariables.Remove("DWG2PDF_RUN_DIR");
+            psi.EnvironmentVariables.Remove("DWG2PDF_PAGE_REPORT");
+            if (runDir != null)
+            {
+                psi.EnvironmentVariables["DWG2PDF_RUN_DIR"] = runDir;
+                psi.EnvironmentVariables["DWG2PDF_PAGE_REPORT"] = report;
+                psi.EnvironmentVariables["DWG2PDF_DLL"] = Path.Combine(Path.GetDirectoryName(_bat), "SheetLayoutDistributor.dll");
+            }
             psi.EnvironmentVariables["SLD_HEADLESS"] = "1";
             if (!string.IsNullOrWhiteSpace(_acc)) psi.EnvironmentVariables["DWG2PDF_ACCORECONSOLE"] = _acc;
             if (!string.IsNullOrWhiteSpace(_gs)) psi.EnvironmentVariables["DWG2PDF_GS"] = _gs;
@@ -354,6 +389,7 @@ namespace DWGToBundleTaskAddIn
             var fi = new FileInfo(file.GetLocalPath(folderId));
             var map = new Dictionary<string, string>
             {
+                { "<SourceId>", fileId.ToString(System.Globalization.CultureInfo.InvariantCulture) },
                 { "<FileExt>", fi.Extension.TrimStart('.') },
                 { "<FileName>", Path.GetFileNameWithoutExtension(fi.FullName) },
                 { "<Prefix>", _prefix ?? "" },
@@ -469,6 +505,7 @@ namespace DWGToBundleTaskAddIn
                     Msg(poCmd, "Нет DWG/DXF файлов для обработки.", false);
                     return;
                 }
+                PlanOutputs(files);
                 foreach (var f in files)
                 {
                     ProcessOne(poCmd, f, temp);
@@ -496,6 +533,7 @@ namespace DWGToBundleTaskAddIn
 
         private bool ReadManualSettings()
         {
+            _embedded = true;
             _bat = ""; _script = ""; _acc = ""; _gs = ""; _errLog = "";
             _outTpl = Cfg.DefOutput; _prefix = Cfg.DefPrefix; _suffix = Cfg.DefSuffix;
             _statusVar = Cfg.DefStatusVar;
@@ -561,14 +599,13 @@ namespace DWGToBundleTaskAddIn
         // чтобы в дереве связанных файлов PDF отображался исходный чертёж.
         // Идемпотентно: если связь уже есть (повторный запуск задачи), дубль не создаётся.
         // Ошибку связи не считаем ошибкой публикации: корректный PDF уже в архиве.
-        private void LinkPdfToSource(int sourceFileId, string pdfPath)
+        private void LinkPdfToSource(int sourceFileId, int sourceFolderId, string pdfPath)
         {
             IEdmFolder5 pdfFolder;
             var pdf = _vault.GetFileFromPath(pdfPath, out pdfFolder) as IEdmFile5;
             if (pdf == null)
             {
-                Logger.Log("Связь не создана: PDF не найден в архиве по пути: " + pdfPath, Logger.LogLevel.Warning);
-                return;
+                throw new IOException("PDF не найден в архиве: " + pdfPath);
             }
             int pdfId = pdf.ID;
             int pdfFolderId = pdfFolder != null ? pdfFolder.ID : 0;
@@ -577,18 +614,8 @@ namespace DWGToBundleTaskAddIn
             var dwg = _vault.GetObject(EdmObjectType.EdmObject_File, sourceFileId) as IEdmFile5;
             if (dwg == null)
             {
-                Logger.Log("Связь не создана: исходный DWG не найден в архиве по ID=" + sourceFileId, Logger.LogLevel.Warning);
-                return;
+                throw new IOException("Исходный DWG не найден в архиве.");
             }
-            int sourceFolderId = 0;
-            try { sourceFolderId = dwg.GetNextFolder(dwg.GetFirstFolderPosition()).ID; }
-            catch { sourceFolderId = 0; }
-            if (sourceFolderId == 0)
-            {
-                Logger.Log("Связь не создана: не определена папка исходного DWG ID=" + sourceFileId, Logger.LogLevel.Warning);
-                return;
-            }
-
             // Родитель — PDF: проверяем дерево ссылок PDF на уже существующего потомка-DWG.
             if (AlreadyLinked(pdfId, sourceFileId))
             {
@@ -599,8 +626,7 @@ namespace DWGToBundleTaskAddIn
             var addRefs = _vault.CreateUtility(EdmUtility.EdmUtil_AddCustomRefs) as IEdmAddCustomRefs;
             if (addRefs == null)
             {
-                Logger.Log("Связь не создана: утилита EdmUtil_AddCustomRefs недоступна.", Logger.LogLevel.Warning);
-                return;
+                throw new IOException("PDM не предоставил AddCustomRefs.");
             }
 
             // Структуру ссылок «Связанные файлы» PDM позволяет менять только на снятом с
@@ -609,9 +635,7 @@ namespace DWGToBundleTaskAddIn
             if (pdf.IsLocked)
             {
                 // PDF уже кем-то снят с регистрации — лезть в его ссылки нельзя.
-                Logger.Log("Связь не создана: PDF ID=" + pdfId +
-                    " уже снят с регистрации (checkout другим пользователем).", Logger.LogLevel.Warning);
-                return;
+                throw new IOException("PDF занят, связь с исходником не создана.");
             }
 
             bool lockedByUs = false;
@@ -679,36 +703,41 @@ namespace DWGToBundleTaskAddIn
         {
             try
             {
-                f.OutputPath = ParseOutputPath(f.SourceFileId, f.SourceFolderId, _outTpl);
+                if (f.Error != null) return;
                 string colorPath = Path.Combine(Path.GetDirectoryName(f.SourcePath),
                     Path.GetFileNameWithoutExtension(f.SourcePath) + ".pdf");
                 using (ConversionLease.Acquire(colorPath, f.OutputPath))
                 {
-                    GetLatestVersions(command, new List<FileItem> { f });
+                    GetSourceVersion(command, f, temp);
                     ConvertOne(f, temp);
                     if (!f.Success) return;
+                    CheckedInSource(f);
                     try
                     {
                         if (IsFolderInVault(f.OutputPath))
-                            PdfPublication.Save(new PdmPdfArchive(_vault), f.OutputPath, f.TempPdf, temp,
-                                path => PdfValidator.Validate(path, PdfValidator.ResolveGhostscript(_gs), temp, _timeoutMin * 60000));
+                            PdfPublication.Save(new PdmPdfArchive(_vault, f.SourceFileId), f.OutputPath, f.TempPdf, temp,
+                                (original, saved) => PdfValidator.RequireSamePages(original, saved,
+                                    PdfValidator.ResolveGhostscript(_gs), temp, _timeoutMin * 60000));
                         else
-                            PdfPublication.SaveOutsideVault(f.OutputPath, f.TempPdf);
+                            PdfPublication.SaveOutsideVault(f.OutputPath, f.TempPdf, _vault.Name + "/" + f.SourceFileId);
                         Logger.Log("PDF проверен и сохранён: " + f.OutputPath);
                         // Штатная связь PDM «Связанные файлы»: PDF -> исходный DWG. Выполняется только для
                         // PDF внутри хранилища и не отменяет уже корректную публикацию при любой ошибке связи.
                         if (_linkPdfToSource && IsFolderInVault(f.OutputPath))
                         {
-                            try { LinkPdfToSource(f.SourceFileId, f.OutputPath); }
+                            try { LinkPdfToSource(f.SourceFileId, f.SourceFolderId, f.OutputPath); }
                             catch (Exception linkError)
                             {
-                                Logger.Log("PDF опубликован, но связь «Связанные файлы» с DWG не создана: " +
-                                    linkError.Message, Logger.LogLevel.Warning);
+                                f.Success = false;
+                                f.Error = "PDF опубликован, но связь с исходником не создана: " + linkError.Message;
+                                Logger.Log(f.Error, Logger.LogLevel.Error);
+                                return;
                             }
                         }
                         // Корректный PDF опубликован -> помечаем карточку исходника переменной-признаком = 1.
                         try
                         {
+                            CheckedInSource(f);
                             SourcePdfStatus.MarkAccepted(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
                         }
                         catch (Exception cardError)
@@ -723,14 +752,16 @@ namespace DWGToBundleTaskAddIn
                         {
                             try
                             {
+                                CheckedInSource(f);
                                 string info = SourceWorkflowTransition.Perform(_vault, f.SourceFileId, f.SourceFolderId,
                                     _transition, "DWG->PDF: корректный PDF опубликован");
                                 Logger.Log(f.SourcePath + ": " + info);
                             }
                             catch (Exception trError)
                             {
-                                Logger.Log("Переход «" + _transition + "» для " + f.SourcePath +
-                                    " не выполнен: " + trError.Message, Logger.LogLevel.Warning);
+                                f.Success = false;
+                                f.Error = "PDF опубликован, переход не выполнен: " + trError.Message;
+                                Logger.Log(f.Error, Logger.LogLevel.Error);
                             }
                         }
                         else if (f.Success && string.IsNullOrWhiteSpace(_transition))
@@ -744,17 +775,6 @@ namespace DWGToBundleTaskAddIn
                         f.Success = false;
                         f.Error = "PDF проверен, но сохранение не подтверждено: " + ex.Message;
                         Logger.Log("Publish " + f.OutputPath + ": " + ex, Logger.LogLevel.Error);
-                        // Корректного PDF в архиве нет -> признак = 0.
-                        try
-                        {
-                            SourcePdfStatus.MarkRejected(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
-                            f.Error += " В карточку исходника записано " + _statusVar + "=0.";
-                        }
-                        catch (Exception cardError)
-                        {
-                            f.Error += " НЕ УДАЛОСЬ записать " + _statusVar + "=0: " + cardError.Message;
-                            Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
-                        }
                     }
                 }
             }

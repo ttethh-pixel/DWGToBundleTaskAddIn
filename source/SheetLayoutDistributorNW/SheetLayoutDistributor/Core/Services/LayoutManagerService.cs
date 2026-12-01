@@ -1,4 +1,4 @@
-﻿using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using SheetLayoutDistributor.Core.Interfaces;
@@ -12,12 +12,13 @@ namespace SheetLayoutDistributor.Core.Services
     {
         private const string LayoutPrefix = "Лист_";
 
-        public void CreateLayoutsFromFrames(
+        public List<(string Name, ObjectId Id)> CreateLayoutsFromFrames(
             List<FrameInfo> frames,
             PrinterConfigure printerConfig,
             ICommandContext ctx)
         {
-            if (frames == null || frames.Count == 0) return;
+            var created = new List<(string Name, ObjectId Id)>();
+            if (frames == null || frames.Count == 0) return created;
 
             using DocumentLock docLock = ctx.Doc.LockDocument();
             Database db = ctx.Db;
@@ -44,6 +45,7 @@ namespace SheetLayoutDistributor.Core.Services
 
                     ConfigureViewport(db, layoutId, frame, ctx);
 
+                    created.Add((layoutName, layoutId));
                     ok++;
                     ctx.LogInfo($"  ✓ '{layoutName}'");
                 }
@@ -57,6 +59,8 @@ namespace SheetLayoutDistributor.Core.Services
             // Возврат на исходный лист
             try { lm.CurrentLayout = originalLayout; } catch { }
             ctx.LogInfo($"ИТОГО: {ok} создано, {fail} ошибок.");
+            if (fail != 0) throw new InvalidOperationException("Созданы не все листы по найденным рамкам.");
+            return created;
         }
 
         #region Phase 1: Create + Configure

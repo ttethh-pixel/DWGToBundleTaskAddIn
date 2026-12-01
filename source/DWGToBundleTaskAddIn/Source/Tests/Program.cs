@@ -76,6 +76,17 @@ internal class Program
         Assert(!File.Exists(copy),"rejected intermediate removed");
         Assert(Directory.GetFiles(root,"ink-*.txt").Length==0,"validation reports cleaned up");
         foreach(string path in args.Skip(2)) Assert(PdfValidator.Validate(path,gs,root,60000)>0,"real drawing " + Path.GetFileName(path));
+        string drawing=Path.Combine(root,"drawing.pdf"), metadata=Path.Combine(root,"metadata.pdf");
+        File.Copy(drawing,metadata,true); File.AppendAllText(metadata,"\n% archive metadata\n");
+        PdfValidator.RequireSamePages(drawing,metadata,gs,root,60000); Assert(true,"metadata-only archive accepted");
+        Reject(()=>PdfValidator.RequireSamePages(drawing,Path.Combine(root,"multi.pdf"),gs,root,60000),"archive missing a page");
+        Reject(()=>PdfValidator.RequireSamePages(drawing,Path.Combine(root,"sparse.pdf"),gs,root,60000),"different nonempty rendering");
+        var manifest=Path.Combine(root,"layout-count.txt");
+        File.WriteAllText(manifest,"2");
+        PdfValidator.RequirePageCount(2,manifest); Assert(true,"matching sheets");
+        Reject(()=>PdfValidator.RequirePageCount(1,manifest),"lost sheet");
+        Reject(()=>PdfValidator.RequirePageCount(3,manifest),"extra sheet");
+        Reject(()=>PdfValidator.RequirePageCount(1,manifest+".missing"),"missing sheet count");
         checks += CardStatusTests.Run();
         checks += PublicationTests.Run();
         Console.WriteLine("TOTAL " + checks + " passed");

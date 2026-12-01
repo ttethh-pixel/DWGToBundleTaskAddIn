@@ -1,43 +1,10 @@
-﻿using System;
+using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using EPDM.Interop.epdm;
 
 namespace DWGToBundleTaskAddIn
 {
-    // Единые имена переменных задачи и значения по умолчанию.
-    internal static class Cfg
-    {
-        public const string Script      = "DWG2PDM_Script";   // тело .bat прямо в задаче (необяз.)
-        public const string BatPath     = "DWG2PDM_BatPath";  // необязательный override пути к bat
-        public const string AccoreCon   = "DWG2PDM_Accoreconsole";
-        public const string Ghostscript = "DWG2PDM_Ghostscript";
-        public const string OutputPath  = "DWG2PDM_OutputPath";
-        public const string Prefix      = "DWG2PDM_Prefix";    // префикс имени результата (не зашит)
-        public const string Suffix      = "DWG2PDM_Suffix";    // суффикс имени результата (вставляется токеном <Suffix>)
-        public const string TimeoutMin  = "DWG2PDM_TimeoutMin";
-        public const string ReplaceDupe = "DWG2PDM_ReplaceDupe";
-        public const string ErrorLog    = "DWG2PDM_ErrorLogPath";
-        public const string StatusVar   = "DWG2PDM_StatusVar";   // имя версии-независимой переменной-признака PDF
-        public const string Transition  = "DWG2PDM_Transition";  // имя перехода, выполняемого после корректного PDF
-        public const string LinkRefs    = "DWG2PDM_LinkRefs";    // "1" — связывать PDF с исходным DWG (Связанные файлы)
-
-        // Префикс вставляется в шаблон токеном <Prefix>; по умолчанию пуст — имя = имя чертежа.
-        // Суффикс вставляется токеном <Suffix> сразу после имени, перед расширением .pdf.
-        public const string DefPrefix   = "";
-        // Суффикс по умолчанию — «новый»: имя результата = <имя чертежа>новый.pdf.
-        public const string DefSuffix   = "новый";
-        // Путь по умолчанию — в хранилище PDM в папке \Архив\Подлинники\Входящие\ (относительно корня хранилища).
-        public const string DefOutput   = @"\Архив\Подлинники\Входящие\<Prefix><FileName><Suffix>";
-        public const int    DefTimeout  = 25;
-        // Переменная-признак в карточке исходника: "1" = корректный PDF опубликован, "0" = корректного PDF нет.
-        public const string DefStatusVar = "pdf";
-        // Имя перехода рабочего процесса, который админ сам выполняет над исходным DWG/DXF
-        // СРАЗУ после подтверждения публикации PDF. Это заменяет ненадёжный автопереход в потоке
-        // по pdf=1 (поток срабатывает раньше, чем PDF физически создан). Пусто — переход не выполнять.
-        public const string DefTransition = "pdf ок";
-    }
-
     // Страница настроек задачи. EPDM берёт Handle (EdmTaskSetupPage.mlPageHwnd)
     // и вызывает LoadData/StoreData по IDispatch.
     [ComVisible(true)]
@@ -81,7 +48,7 @@ namespace DWGToBundleTaskAddIn
             txtBat = AddRow(layout, 1, "Путь к dwg2pdf.bat (необяз.):", "Пусто — движок встроен в DLL (распаковывается в %AppData%\\DWGToBundleTaskAddIn\\engine\\<MVID>)");
             txtAcc = AddRow(layout, 2, "accoreconsole.exe (необяз.):", "Пусто — из PATH / env / значения bat");
             txtGs  = AddRow(layout, 3, "gswin64c.exe (необяз.):", "Пусто — из PATH / env / значения bat");
-            txtOut = AddRow(layout, 4, "&Путь результата PDF (от корня хранилища):", "\\PDF\\<Prefix><FileName> — от корня хранилища; или абсолютный путь; токены <SourceFolderPath> <Prefix> <FileName> <FileRev> <%VAR%>");
+            txtOut = AddRow(layout, 4, "&Путь результата PDF (от корня хранилища):", "\\PDF\\<Prefix><FileName> — от корня хранилища; или абсолютный путь; токены <SourceId> <SourceFolderPath> <Prefix> <FileName> <FileRev> <%VAR%>");
             txtPrefix = AddRow(layout, 5, "Префикс имени результата (<Prefix>):", "Вставляется в шаблон токеном <Prefix> перед именем. Пусто — имя равно имени чертежа. Пример: «новый», «REV_».");
             txtSuffix = AddRow(layout, 12, "Суффикс имени результата (<Suffix>):", "Вставляется в шаблон токеном <Suffix> сразу после имени, перед расширением .pdf. По умолчанию «новый»: <имя чертежа>новый.pdf.");
             numTimeout = new NumericUpDown { Minimum = 1, Maximum = 28, Value = Cfg.DefTimeout, Dock = DockStyle.Fill };
@@ -148,7 +115,7 @@ namespace DWGToBundleTaskAddIn
                 txtSuffix.Text = Str(tp.GetValEx(Cfg.Suffix), Cfg.DefSuffix);
                 txtLog.Text = Str(tp.GetValEx(Cfg.ErrorLog), "");
                 txtStatusVar.Text = Str(tp.GetValEx(Cfg.StatusVar), Cfg.DefStatusVar);
-                txtTransition.Text = Str(tp.GetValEx(Cfg.Transition), Cfg.DefTransition);
+                txtTransition.Text = Cfg.TransitionValue(tp.GetValEx(Cfg.Transition));
                 chkLink.Checked = Str(tp.GetValEx(Cfg.LinkRefs), "1") != "0";
                 int t;
                 if (int.TryParse(Str(tp.GetValEx(Cfg.TimeoutMin), Cfg.DefTimeout.ToString()), out t))

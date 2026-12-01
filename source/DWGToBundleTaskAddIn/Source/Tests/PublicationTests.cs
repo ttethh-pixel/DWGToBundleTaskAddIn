@@ -14,6 +14,17 @@ internal static class PublicationTests
         Directory.CreateDirectory(root);
         try
         {
+            var plan = new[] {
+                new System.Collections.Generic.KeyValuePair<string,int>("A.pdf", 10),
+                new System.Collections.Generic.KeyValuePair<string,int>("a.PDF", 20),
+                new System.Collections.Generic.KeyValuePair<string,int>("B.pdf", 10) };
+            var conflicts = PdfOwnership.ConflictingPaths(plan);
+            Check(conflicts.Count==1 && conflicts.Contains("A.pdf"),"same target, different drawing IDs blocked");
+            PdfOwnership.RequireLegacyOwner(new[]{10,10},10);
+            Fails(()=>PdfOwnership.RequireLegacyOwner(new int[0],10),"legacy PDF without source refused");
+            Fails(()=>PdfOwnership.RequireLegacyOwner(new[]{10,20},10),"legacy PDF with two source owners refused");
+            Fails(()=>PdfOwnership.RequireLegacyOwner(new[]{20},10),"legacy PDF linked to another source refused");
+            Check(Cfg.DefOutput.Contains("<SourceId>"),"new tasks separate identically named drawings by source ID");
             string input=Path.Combine(root,"new.pdf"), output=Path.Combine(root,"out.pdf");
             File.WriteAllText(input,"VALIDATED NEW CONTENT");
             var vault=new FakeArchive(root);
@@ -44,7 +55,14 @@ internal static class PublicationTests
             Check(vault.File.Version==3 && !vault.File.Locked,"unchanged archive version is not reported as published");
             vault.SuppressNewVersion=false;
             string outside=Path.Combine(root,"outside.pdf");File.WriteAllText(outside,"PRIOR RESULT");
-            PdfPublication.SaveOutsideVault(outside,input);
+            Fails(()=>PdfPublication.SaveOutsideVault(outside,input,"vault/42"),"unowned external PDF refused");
+            Check(File.ReadAllText(outside)=="PRIOR RESULT","unowned PDF preserved");
+            Fails(()=>PdfPublication.RequireFreeLocalPath(outside),"unregistered cached PDF refused");
+            Check(File.ReadAllText(outside)=="PRIOR RESULT","unregistered local file preserved");
+            outside=Path.Combine(root,"owned.pdf");
+            PdfPublication.SaveOutsideVault(outside,input,"vault/42");
+            Fails(()=>PdfPublication.SaveOutsideVault(outside,input,"vault/43"),"different drawing cannot overwrite");
+            PdfPublication.SaveOutsideVault(outside,input,"vault/42");
             Check(File.ReadAllText(outside)=="THIRD VERSION","outside vault replaced and verified");
             string busy=Path.Combine(root,"drawing.pdf");
             using(ConversionLease.Acquire(busy,output))

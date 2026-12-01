@@ -22,9 +22,13 @@ if not exist "%DWG%" (echo DWG not found: %DWG% & exit /b 1)
 if not exist "%AC%" (echo accoreconsole not found: %AC% & exit /b 1)
 if not exist "%GS%" (echo gswin not found: %GS% & exit /b 1)
 for %%F in ("%DWG%") do (set "DIR=%%~dpF" & set "BASE=%%~nF")
+if defined DWG2PDF_RUN_DIR set "DIR=%DWG2PDF_RUN_DIR%\"
 set "COLOR=%DIR%%BASE%.pdf"
 set "MONO=%DIR%%BASE%~mono.tmp.pdf"
 set "SCR=%DIR%%BASE%.run.tmp.scr"
+if exist "%COLOR%" (echo Intermediate color PDF already exists. & exit /b 1)
+if exist "%MONO%" (echo Output PDF already exists. & exit /b 1)
+if exist "%SCR%" (echo Script path already exists. & exit /b 1)
 > "%SCR%" echo SECURELOAD
 >>"%SCR%" echo 0
 >>"%SCR%" echo FILEDIA
@@ -37,7 +41,6 @@ set "SCR=%DIR%%BASE%.run.tmp.scr"
 >>"%SCR%" echo QUIT
 >>"%SCR%" echo Y
 set "SLD_HEADLESS=1"
-del "%COLOR%" "%MONO%" 2>nul
 echo Step 1/2: AutoCAD -^> color PDF ^(crop to frame^)...
 "%AC%" /i "%DWG%" /s "%SCR%" /l en-US
 set "AC_RC=%ERRORLEVEL%"

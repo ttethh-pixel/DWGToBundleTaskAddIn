@@ -40,14 +40,17 @@ namespace SheetLayoutDistributor.Core.Services
         /// <returns>Путь к созданному PDF или null.</returns>
         public string ExportSheetsToPdf(ICommandContext ctx, string pdfPath)
         {
-            List<(string Name, ObjectId Id)> sheets = GetSheets(ctx);
+            return ExportSheetsToPdf(ctx, pdfPath, GetSheets(ctx));
+        }
+
+        public string ExportSheetsToPdf(ICommandContext ctx, string pdfPath, List<(string Name, ObjectId Id)> sheets)
+        {
             if (sheets.Count == 0)
             {
                 ctx.LogWarn("Нет листов (Лист_*) для экспорта.");
                 return null;
             }
 
-            if (File.Exists(pdfPath)) { try { File.Delete(pdfPath); } catch { } }
             ctx.LogInfo($"Экспорт в PDF: {sheets.Count} л., файл '{pdfPath}'");
 
             // Принудительно навешиваем монохромный стиль на каждый лист ПЕРЕД печатью.
@@ -67,16 +70,9 @@ namespace SheetLayoutDistributor.Core.Services
             // первой странице, поэтому смешанные носители (A2 594x420 среди широких 841x297)
             // отваливаются с eInvalidPlotInfo — отсюда исходный баг «3 листа -> 2 стр.».
             // Ghostscript штатно объединяет страницы разного размера в один PDF.
-            string partsDir = Path.Combine(
-                Path.GetDirectoryName(pdfPath) ?? Path.GetTempPath(),
-                Path.GetFileNameWithoutExtension(pdfPath) + ".parts");
+            string partsDir = Path.Combine(Path.GetTempPath(), "dwg2pdf-" + Guid.NewGuid().ToString("N"));
             var partPaths = new List<string>();
-            try
-            {
-                if (Directory.Exists(partsDir)) Directory.Delete(partsDir, true);
-                Directory.CreateDirectory(partsDir);
-            }
-            catch (Exception dex) { ctx.LogWarn($"Не создана папка частей ('{partsDir}'): {dex.Message}"); }
+            Directory.CreateDirectory(partsDir);
 
             using (ctx.Doc.LockDocument())
             {
@@ -178,13 +174,21 @@ namespace SheetLayoutDistributor.Core.Services
             // найдёт итоговый PDF и выйдет с ненулевым кодом, задача PDM не опубликует PDF,
             // не выставит pdf=1 и НЕ переведёт исходник по рабочему процессу (состояние не меняется).
             bool created = false;
-            if (printed == sheets.Count && partPaths.Count == sheets.Count)
-                created = MergePartsToPdf(ctx, partPaths, pdfPath);
-
-            try { if (Directory.Exists(partsDir)) Directory.Delete(partsDir, true); } catch { }
-            if (!created)
+            string staging = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(pdfPath)),
+                ".dwg2pdf-" + Guid.NewGuid().ToString("N") + ".pdf");
+            try
             {
-                try { if (File.Exists(pdfPath)) File.Delete(pdfPath); } catch { }
+                if (printed == sheets.Count && partPaths.Count == sheets.Count && MergePartsToPdf(ctx, partPaths, staging))
+                {
+                    if (File.Exists(pdfPath)) File.Replace(staging, pdfPath, null);
+                    else File.Move(staging, pdfPath);
+                    created = true;
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(staging)) File.Delete(staging); } catch { }
+                try { Directory.Delete(partsDir, true); } catch { }
             }
             ctx.LogInfo(created
                 ? $"PDF создан: {pdfPath} ({new FileInfo(pdfPath).Length} байт, {printed} стр.)"
@@ -329,7 +333,7 @@ namespace SheetLayoutDistributor.Core.Services
                 };
                 // -dAutoRotatePages=/None — сохранять альбомную/книжную ориентацию каждого листа как есть.
                 psi.Arguments =
-                    "-dNOPAUSE -dBATCH -sDEVICE=pdfwrite -dAutoRotatePages=/None " +
+                    "-dPDFSTOPONERROR -dPDFSTOPONWARNING -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -dAutoRotatePages=/None " +
                     "-dCompatibilityLevel=1.5 -dPDFSETTINGS=/prepress " +
                     $"-sOutputFile=\"{pdfPath}\" " +
                     string.Join(" ", partPaths.Select(p => $"\"{p}\""));
@@ -337,17 +341,18 @@ namespace SheetLayoutDistributor.Core.Services
                 ctx.LogDebug($"  склейка {partPaths.Count} ч. → {Path.GetFileName(gs)}");
                 using (Process pr = Process.Start(psi))
                 {
-                    string so = pr.StandardOutput.ReadToEnd();
-                    string se = pr.StandardError.ReadToEnd();
+                    pr.BeginOutputReadLine();
+                    pr.BeginErrorReadLine();
                     if (!pr.WaitForExit(180000))
                     {
                         try { pr.Kill(); } catch { }
                         ctx.LogError("  склейка PDF: таймаут Ghostscript.");
                         return false;
                     }
-                    if (!File.Exists(pdfPath))
+                    pr.WaitForExit();
+                    if (pr.ExitCode != 0 || !File.Exists(pdfPath))
                     {
-                        ctx.LogError($"  склейка PDF не удалась (код {pr.ExitCode}): {FirstLines(se, 3)}");
+                        ctx.LogError($"  склейка PDF не удалась (код {pr.ExitCode}).");
                         return false;
                     }
                 }
@@ -433,4 +438,3 @@ namespace SheetLayoutDistributor.Core.Services
         }
     }
 }
-

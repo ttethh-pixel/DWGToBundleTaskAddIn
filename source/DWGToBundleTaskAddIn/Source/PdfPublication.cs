@@ -23,13 +23,14 @@ namespace DWGToBundleTaskAddIn
 
     internal static class PdfPublication
     {
-        // validateArchived: необязательная проверка СОДЕРЖИМОГО скачанной из архива копии
-        // (путь -> число непустых страниц; бросает исключение, если PDF битый/белый).
-        // Нужна потому, что PDM может байт-за-байтом изменить PDF при помещения в архив
-        // (нормализация/метаданные), хотя документ содержательно корректен. Тогда строгое
-        // сравнение хешей даёт ложный брак; в этом случае принимаем по содержимому.
+        internal static void RequireFreeLocalPath(string output)
+        {
+            if (File.Exists(output))
+                throw new IOException("По пути результата уже есть локальный PDF вне PDM: " + output);
+        }
+
         internal static void Save(IPdfArchive archive, string output, string validatedPdf, string scratch,
-            Func<string, int> validateArchived)
+            Action<string, string> verifyRendering = null)
         {
             string expectedHash = Hash(validatedPdf);
             ArchivePdf before = archive.Find(output);
@@ -69,14 +70,9 @@ namespace DWGToBundleTaskAddIn
                     archive.ReadVersion(saved, verify);
                     if (Hash(verify) != expectedHash)
                     {
-                        // Байты в архиве отличаются от локального результата. Это допустимо,
-                        // только если PDM изменил PDF несущественно (нормализация, метаданные).
-                        // Проверяем содержимое архивной копии так же строго, как локальную.
-                        if (validateArchived == null)
-                            throw new IOException("Содержимое PDF в архиве не совпало с проверенным результатом.");
-                        int archivedPages = validateArchived(verify);
-                        Logger.Log("PDF в архиве отличается от локального байт-в-байт (PDM изменил при помещении), " +
-                            "но содержимое провалидировано: непустых страниц " + archivedPages + ". Принимаем.", Logger.LogLevel.Info);
+                        if (verifyRendering == null)
+                            throw new IOException("Архивная версия PDF отличается от проверенного результата.");
+                        verifyRendering(validatedPdf, verify);
                     }
                     ArchivePdf current = archive.Find(output);
                     if (current == null || current.Id != saved.Id || current.Version != saved.Version || current.Locked)
@@ -105,10 +101,33 @@ namespace DWGToBundleTaskAddIn
             }
         }
 
-        internal static void SaveOutsideVault(string output, string validatedPdf)
+        internal static void SaveOutsideVault(string output, string validatedPdf, string owner)
         {
             string directory = Path.GetDirectoryName(output);
             Directory.CreateDirectory(directory);
+            string marker = output + ".dwg2pdf-owner";
+            if (!File.Exists(marker))
+            {
+                RequireFreeLocalPath(output);
+                string pending = marker + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(pending, owner);
+                    File.Move(pending, marker);
+                }
+                finally { DeleteTemporary(pending); }
+            }
+            using (var claim = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (var reader = new StreamReader(claim))
+            {
+                if (!string.Equals(reader.ReadToEnd(), owner, StringComparison.Ordinal))
+                    throw new IOException("Внешний PDF принадлежит другому чертежу: " + output);
+                SaveOwnedCopy(output, validatedPdf, directory);
+            }
+        }
+
+        private static void SaveOwnedCopy(string output, string validatedPdf, string directory)
+        {
             string staging = Path.Combine(directory, ".dwg2pdf-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
@@ -121,7 +140,7 @@ namespace DWGToBundleTaskAddIn
             finally { DeleteTemporary(staging); }
         }
 
-        private static string Hash(string path)
+        internal static string Hash(string path)
         {
             using (var file = File.OpenRead(path))
             using (var sha = SHA256.Create()) return Convert.ToBase64String(sha.ComputeHash(file));

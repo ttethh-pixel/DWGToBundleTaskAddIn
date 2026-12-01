@@ -1,4 +1,5 @@
-﻿using SheetLayoutDistributor.Core.Interfaces;
+using Autodesk.AutoCAD.DatabaseServices;
+using SheetLayoutDistributor.Core.Interfaces;
 using SheetLayoutDistributor.Core.Models;
 using SheetLayoutDistributor.Core.Services;
 using System;
@@ -10,6 +11,11 @@ namespace SheetLayoutDistributor.Core
     {
 
         public void CreateLayoutsFromModel()
+        {
+            CreateSheets();
+        }
+
+        public List<(string Name, ObjectId Id)> CreateSheets()
         {
             var ctx = new CommandContext();
             ctx.InitLogger();
@@ -27,7 +33,7 @@ namespace SheetLayoutDistributor.Core
                 if (frames.Count == 0)
                 {
                     ctx.LogWarn("Рамки не найдены.");
-                    return;
+                    return new List<(string Name, ObjectId Id)>();
                 }
 
                 ctx.LogInfo($"Найдено рамок: {frames.Count}");
@@ -35,13 +41,15 @@ namespace SheetLayoutDistributor.Core
                 // 2. Создание листов
                 var printerConfig = new PrinterConfigure();
                 var layoutService = new LayoutManagerService();
-                layoutService.CreateLayoutsFromFrames(frames, printerConfig, ctx);
+                var sheets = layoutService.CreateLayoutsFromFrames(frames, printerConfig, ctx);
 
                 ctx.LogInfo("=== Завершено ===");
+                return sheets;
             }
             catch (Exception ex)
             {
                 ctx.LogError("Критическая ошибка", ex);
+                throw;
             }
             finally
             {
