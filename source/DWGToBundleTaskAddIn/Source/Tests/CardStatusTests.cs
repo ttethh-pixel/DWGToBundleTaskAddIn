@@ -31,6 +31,8 @@ internal static class CardStatusTests
         Check((string)v.WrittenValue=="1" && v.Verified==2,"accepted value verified");
         Check(Cfg.TransitionValue("")=="" && Cfg.TransitionValue("  ")=="","empty disables transition");
         Check(Cfg.TransitionValue(null)==Cfg.DefTransition,"missing setting uses default");
+        Check(!Cfg.HasLegacyScript(null, DBNull.Value) && !Cfg.HasLegacyScript("", " "), "built-in tasks migrate automatically");
+        Check(Cfg.HasLegacyScript("custom.bat", "") && Cfg.HasLegacyScript("", "@echo off"), "legacy overrides require confirmation");
         return count;
     }
 }

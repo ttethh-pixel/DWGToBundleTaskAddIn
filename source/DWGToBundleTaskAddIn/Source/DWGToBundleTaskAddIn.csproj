@@ -20,9 +20,6 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Resources\dwg2pdf.bat">
-      <LogicalName>DWGToBundleTaskAddIn.Resources.dwg2pdf.bat</LogicalName>
-    </EmbeddedResource>
     <EmbeddedResource Include="Resources\SheetLayoutDistributor.dll">
       <LogicalName>DWGToBundleTaskAddIn.Resources.SheetLayoutDistributor.dll</LogicalName>
     </EmbeddedResource>

@@ -9,10 +9,7 @@ using EPDM.Interop.epdm;
 
 namespace DWGToBundleTaskAddIn
 {
-    // Исполнитель задачи: для каждого DWG/DXF запускает dwg2pdf.bat (в рабочей
-    // папке чертежа, чтобы разрешились внешние ссылки), забирает итоговый ч/б
-    // PDF и публикует его через IEdmBatchAdd (новый файл) или LockFile/UnlockFile
-    // (новая версия существующего файла).
+    // Печать зарегистрированного DWG/DXF и публикация проверенного PDF в PDM.
     internal class BundleTaskExecutor
     {
         private static readonly string[] Accepted = { ".dwg", ".dxf" };
@@ -20,9 +17,9 @@ namespace DWGToBundleTaskAddIn
         private readonly IEdmVault11 _vault;
         private IEdmTaskInstance _instance;
 
-        private string _bat, _acc, _gs, _outTpl, _errLog, _script, _prefix, _suffix, _statusVar, _transition;
-        private bool _embedded;
+        private string _plugin, _acc, _gs, _outTpl, _errLog, _prefix, _suffix, _statusVar, _transition;
         private int _timeoutMin;
+        private bool _configureMergeGhostscript;
         private bool _linkPdfToSource = true; // связывать PDF с исходным DWG (Связанные файлы PDM)
 
         public BundleTaskExecutor(IEdmVault5 vault) { _vault = vault as IEdmVault11; }
@@ -46,16 +43,11 @@ namespace DWGToBundleTaskAddIn
                                     "DWGToBundleTaskAddIn", "run-" + Guid.NewGuid().ToString("N"));
             try
             {
-                if (!ReadSettings()) { Fail("Не удалось подготовить движок (нет встроенного dwg2pdf.bat и не задан путь/сценарий)."); return; }
+                ReadSettings();
+                PrepareEngine();
                 Directory.CreateDirectory(temp);
-                if (!string.IsNullOrWhiteSpace(_script))
-                {
-                    _bat = Path.Combine(temp, "dwg2pdf_task.bat");
-                    File.WriteAllText(_bat, _script, Encoding.Default);
-                    Logger.Log("Код сценария задачи записан во временный bat: " + _bat);
-                }
-                Logger.Log(string.Format("TaskRun start. bat={0} | acc={1} | gs={2} | tpl={3} | timeout={4}m",
-                    _bat, Def(_acc), Def(_gs), _outTpl, _timeoutMin));
+                Logger.Log(string.Format("TaskRun start. acc={0} | gs={1} | tpl={2} | timeout={3}m",
+                    _acc, _gs, _outTpl, _timeoutMin));
 
                 var files = Collect(ppoData);
                 if (files.Count == 0)
@@ -118,7 +110,6 @@ namespace DWGToBundleTaskAddIn
             return list;
         }
 
-        private static string Def(string s) { return string.IsNullOrEmpty(s) ? "(avto)" : s; }
         private static string Str(object o, string def)
         {
             if (o == null || o is DBNull) return def;
@@ -223,10 +214,10 @@ namespace DWGToBundleTaskAddIn
             return false;
         }
 
-        private bool ReadSettings()
+        private void ReadSettings()
         {
-            _bat = Str(_instance.GetValEx(Cfg.BatPath), "");
-            _script = Str(_instance.GetValEx(Cfg.Script), "");
+            if (Cfg.HasLegacyScript(_instance.GetValEx(Cfg.BatPath), _instance.GetValEx(Cfg.Script)))
+                throw new InvalidOperationException("В задаче задан внешний BAT. Подтвердите переход на прямой запуск в настройках задачи.");
             _acc = Str(_instance.GetValEx(Cfg.AccoreCon), "");
             _gs = Str(_instance.GetValEx(Cfg.Ghostscript), "");
             _outTpl = RepairMojibake(Str(_instance.GetValEx(Cfg.OutputPath), Cfg.DefOutput));
@@ -239,27 +230,18 @@ namespace DWGToBundleTaskAddIn
             _timeoutMin = Math.Max(1, Math.Min(28, t));
             _linkPdfToSource = Str(_instance.GetValEx(Cfg.LinkRefs), "1") != "0";
 
-            // Приоритет: код сценария в задаче > явный путь к bat > движок, встроенный в DLL.
-            if (!string.IsNullOrWhiteSpace(_script)) return true;
-            if (string.IsNullOrWhiteSpace(_bat))
-            {
-                string engDir;
-                _embedded = true;
-                _bat = EngineExtractor.EnsureEngine(out engDir);
-            }
-            return !string.IsNullOrWhiteSpace(_bat) && File.Exists(_bat);
         }
 
-        // (Поиск dwg2pdf.bat рядом с DLL убран: движок встроен в сборку как ресурс.)
-
-        private void Fail(string msg)
+        private void PrepareEngine()
         {
-            Logger.Log(msg, Logger.LogLevel.Error);
-            try { _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneFailed, 0, msg, Type.Missing); } catch { }
+            _acc = DirectConversion.ResolveAutoCad(_acc);
+            _configureMergeGhostscript = !string.IsNullOrWhiteSpace(_gs) ||
+                !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DWG2PDF_GS"));
+            _gs = PdfValidator.ResolveGhostscript(_gs);
+            _plugin = EngineExtractor.EnsureEngine();
         }
 
-
-        // Конвертация одного файла: запуск bat в папке DWG + перенос итогового PDF во временную папку.
+        // Конвертация одного файла: запуск AutoCAD в папке DWG + перенос итогового PDF во временную папку.
         private void ConvertOne(FileItem f, string temp)
         {
             f.Success = false;
@@ -286,100 +268,19 @@ namespace DWGToBundleTaskAddIn
         private void ConvertAndValidate(FileItem f, string temp)
         {
             var elapsed = Stopwatch.StartNew();
-            string dir = Path.GetDirectoryName(f.SourcePath);
-            string baseName = Path.GetFileNameWithoutExtension(f.SourcePath);
-            string perFile = Path.Combine(temp, Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(perFile);
-            string outputDir = _embedded ? perFile : dir;
-            string mono = Path.Combine(outputDir, baseName + "~mono.tmp.pdf");
-            string color = Path.Combine(outputDir, baseName + ".pdf");
+            int timeoutMs = _timeoutMin * 60000;
+            string perFile = Directory.CreateDirectory(Path.Combine(temp, Guid.NewGuid().ToString("N"))).FullName;
             string report = Path.Combine(perFile, "expected-pages.txt");
-            if (!_embedded && (File.Exists(mono) || File.Exists(Path.Combine(dir, baseName + ".run.tmp.scr")) ||
-                Directory.Exists(Path.Combine(dir, baseName + ".parts"))))
-                throw new IOException("Рядом с DWG уже существуют рабочие файлы внешнего сценария.");
-            string ghostscript = PdfValidator.ResolveGhostscript(_gs);
-            string recovery = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "DWGToBundleTaskAddIn", "pdf-recovery");
-            try
-            {
-                int code;
-                string log;
-                if (_embedded) code = RunBat(f.SourcePath, dir, perFile, report, out log);
-                else using (new LocalPdfGuard(color, recovery))
-                    code = RunBat(f.SourcePath, dir, null, null, out log);
-                Logger.Log(string.Format("bat exit={0} file={1}", code, Path.GetFileName(f.SourcePath)),
-                    code == 0 ? Logger.LogLevel.Info : Logger.LogLevel.Warning);
-                if (!string.IsNullOrEmpty(log)) Logger.Log("bat out: " + log.Trim());
-                if (code != 0) throw new InvalidDataException("dwg2pdf.bat: код выхода " + code + ".");
-                int remaining = (int)Math.Max(0, _timeoutMin * 60000L - elapsed.ElapsedMilliseconds);
-                int pages = PdfValidator.Validate(mono, ghostscript, perFile, remaining);
-                if (_embedded) PdfValidator.RequirePageCount(pages, report);
-                Logger.Log("PDF проверен: " + f.SourcePath + ", непустых страниц: " + pages);
-                string finalDir = Directory.CreateDirectory(Path.Combine(perFile, "publish")).FullName;
-                f.TempPdf = Path.Combine(finalDir, Path.GetFileName(f.OutputPath));
-                File.Copy(mono, f.TempPdf, false);
-                f.Success = true; // the only path allowed into AddFiles
-            }
-            finally
-            {
-                try { if (File.Exists(mono)) { File.SetAttributes(mono, FileAttributes.Normal); File.Delete(mono); } }
-                catch (Exception ex) { Logger.Log("cleanup mono: " + ex.Message, Logger.LogLevel.Warning); }
-            }
+            string mono = DirectConversion.ConvertDrawing(_acc, _gs, _plugin, f.SourcePath, perFile, report, elapsed, timeoutMs, _configureMergeGhostscript);
+
+            int pages = PdfValidator.Validate(mono, _gs, perFile, DirectConversion.Remaining(elapsed, timeoutMs));
+            PdfValidator.RequirePageCount(pages, report);
+            Logger.Log("PDF проверен: " + f.SourcePath + ", непустых страниц: " + pages);
+            string finalDir = Directory.CreateDirectory(Path.Combine(perFile, "publish")).FullName;
+            f.TempPdf = Path.Combine(finalDir, Path.GetFileName(f.OutputPath));
+            File.Move(mono, f.TempPdf);
+            f.Success = true;
         }
-
-        private int RunBat(string dwg, string workDir, string runDir, string report, out string output)
-        {
-            var sb = new StringBuilder();
-            var args = new StringBuilder();
-            args.Append("/d /c \"\"").Append(_bat).Append("\" \"").Append(dwg).Append('"');
-            if (!string.IsNullOrWhiteSpace(_acc) || !string.IsNullOrWhiteSpace(_gs)) args.Append(" \"").Append(_acc ?? "").Append('"');
-            if (!string.IsNullOrWhiteSpace(_gs)) args.Append(" \"").Append(_gs).Append('"');
-            args.Append('"');
-
-            var psi = new ProcessStartInfo("cmd.exe", args.ToString())
-            {
-                WorkingDirectory = workDir,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            psi.EnvironmentVariables.Remove("DWG2PDF_RUN_DIR");
-            psi.EnvironmentVariables.Remove("DWG2PDF_PAGE_REPORT");
-            if (runDir != null)
-            {
-                psi.EnvironmentVariables["DWG2PDF_RUN_DIR"] = runDir;
-                psi.EnvironmentVariables["DWG2PDF_PAGE_REPORT"] = report;
-                psi.EnvironmentVariables["DWG2PDF_DLL"] = Path.Combine(Path.GetDirectoryName(_bat), "SheetLayoutDistributor.dll");
-            }
-            psi.EnvironmentVariables["SLD_HEADLESS"] = "1";
-            if (!string.IsNullOrWhiteSpace(_acc)) psi.EnvironmentVariables["DWG2PDF_ACCORECONSOLE"] = _acc;
-            if (!string.IsNullOrWhiteSpace(_gs)) psi.EnvironmentVariables["DWG2PDF_GS"] = _gs;
-
-            int exit = -1;
-            using (var p = new Process())
-            {
-                p.StartInfo = psi;
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) { lock (sb) sb.AppendLine(e.Data); } };
-                p.ErrorDataReceived += (s, e) => { if (e.Data != null) { lock (sb) sb.AppendLine(e.Data); } };
-                p.Start();
-                p.BeginOutputReadLine();
-                p.BeginErrorReadLine();
-                if (!p.WaitForExit(_timeoutMin * 60 * 1000))
-                {
-                    try { Process.Start("taskkill", "/T /F /PID " + p.Id).WaitForExit(5000); } catch { }
-                    try { p.Kill(); } catch { }
-                    lock (sb) output = sb.ToString();
-                    Logger.Log("bat timeout po tajmautu " + _timeoutMin + " min", Logger.LogLevel.Error);
-                    return 124;
-                }
-                p.WaitForExit(); // дождаться обработчиков stdout/stderr
-                exit = p.ExitCode;
-            }
-            lock (sb) output = sb.ToString();
-            return exit;
-        }
-
 
         // Разбор шаблона пути результата: <SourceFolderPath> <FileName> <FileRev> <FileVer>
         // <FileState> <RootFolder> <Date> и <%CARSOJKA%> (переменная карточки).
@@ -491,13 +392,10 @@ namespace DWGToBundleTaskAddIn
             Cursor.Current = Cursors.WaitCursor;
             try
             {
-                if (!ReadManualSettings())
-                {
-                    Msg(poCmd, "Не удалось подготовить движок (нет встроенного dwg2pdf.bat).", true);
-                    return;
-                }
+                ReadManualSettings();
+                PrepareEngine();
                 Directory.CreateDirectory(temp);
-                Logger.Log(string.Format("MenuRun start. bat={0} | tpl={1} | prefix='{2}'", _bat, _outTpl, _prefix));
+                Logger.Log("MenuRun start. tpl=" + _outTpl);
 
                 var files = CollectMenu(ppoData);
                 if (files.Count == 0)
@@ -531,18 +429,14 @@ namespace DWGToBundleTaskAddIn
             }
         }
 
-        private bool ReadManualSettings()
+        private void ReadManualSettings()
         {
-            _embedded = true;
-            _bat = ""; _script = ""; _acc = ""; _gs = ""; _errLog = "";
+            _acc = ""; _gs = ""; _errLog = "";
             _outTpl = Cfg.DefOutput; _prefix = Cfg.DefPrefix; _suffix = Cfg.DefSuffix;
             _statusVar = Cfg.DefStatusVar;
             _transition = Cfg.DefTransition;
             _timeoutMin = Cfg.DefTimeout;
             _linkPdfToSource = true;
-            string engDir;
-            _bat = EngineExtractor.EnsureEngine(out engDir);
-            return !string.IsNullOrWhiteSpace(_bat) && File.Exists(_bat);
         }
 
         private List<FileItem> CollectMenu(EdmCmdData[] data)
@@ -717,7 +611,7 @@ namespace DWGToBundleTaskAddIn
                         if (IsFolderInVault(f.OutputPath))
                             PdfPublication.Save(new PdmPdfArchive(_vault, f.SourceFileId), f.OutputPath, f.TempPdf, temp,
                                 (original, saved) => PdfValidator.RequireSamePages(original, saved,
-                                    PdfValidator.ResolveGhostscript(_gs), temp, _timeoutMin * 60000));
+                                    _gs, temp, _timeoutMin * 60000));
                         else
                             PdfPublication.SaveOutsideVault(f.OutputPath, f.TempPdf, _vault.Name + "/" + f.SourceFileId);
                         Logger.Log("PDF проверен и сохранён: " + f.OutputPath);

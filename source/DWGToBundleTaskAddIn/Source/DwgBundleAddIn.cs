@@ -23,8 +23,8 @@ namespace DWGToBundleTaskAddIn
 
                 poInfo.mbsAddInName = "DWG->PDF Bundle Task Add-in";
                 poInfo.mbsCompany = "NPP Istok";
-                poInfo.mbsDescription = "Конвертация DWG/DXF в ч/б PDF через bандл dwg2pdf.bat (accoreconsole + Ghostscript)";
-                poInfo.mlAddInVersion = 10003;
+                poInfo.mbsDescription = "Конвертация DWG/DXF в ч/б PDF через прямой запуск AutoCAD и Ghostscript";
+                poInfo.mlAddInVersion = 10004;
                 poInfo.mlRequiredVersionMajor = 10;
                 poInfo.mlRequiredVersionMinor = 0;
 

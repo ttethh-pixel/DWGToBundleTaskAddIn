@@ -64,10 +64,8 @@ jobs:
           if ($actual -ne $expected) { throw "FileVersion $actual does not match VERSION $expected" }
           $assembly = [Reflection.Assembly]::LoadFile($dll)
           $resources = $assembly.GetManifestResourceNames()
-          foreach ($name in @('dwg2pdf.bat', 'SheetLayoutDistributor.dll')) {
-            if ($resources -notcontains "DWGToBundleTaskAddIn.Resources.$name") {
-              throw "Missing embedded resource: $name"
-            }
+          if (@($resources).Count -ne 1 -or $resources -notcontains 'DWGToBundleTaskAddIn.Resources.SheetLayoutDistributor.dll') {
+            throw "Expected only the AutoCAD plugin as an embedded resource"
           }
           Copy-Item $dll 'runtime/DWGToBundleTaskAddIn.dll' -Force
       - name: Update checksums and commit DLL

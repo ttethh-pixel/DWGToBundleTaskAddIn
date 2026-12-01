@@ -13,14 +13,12 @@ set "OUT=%ROOT%bin\DWGToBundleTaskAddIn.dll"
 set "RSP=%TEMP%\dwg2pdm_build.rsp"
 
 if not exist "%ROOT%bin" mkdir "%ROOT%bin"
-if not exist "%ROOT%Resources\dwg2pdf.bat" (echo [ERROR] missing Resources\dwg2pdf.bat & exit /b 2)
 if not exist "%ROOT%Resources\SheetLayoutDistributor.dll" (echo [ERROR] missing Resources\SheetLayoutDistributor.dll & exit /b 2)
 
 >  "%RSP%" echo /nologo /target:library /platform:anycpu /optimize+ /codepage:65001
 >> "%RSP%" echo /out:"%OUT%"
 >> "%RSP%" echo /r:"%FW%\System.dll" /r:"%FW%\System.Core.dll" /r:"%FW%\System.Drawing.dll" /r:"%FW%\System.Windows.Forms.dll" /r:"%FW%\System.Xml.dll"
 >> "%RSP%" echo /r:"%EPDM%"
->> "%RSP%" echo /resource:"%ROOT%Resources\dwg2pdf.bat",DWGToBundleTaskAddIn.Resources.dwg2pdf.bat
 >> "%RSP%" echo /resource:"%ROOT%Resources\SheetLayoutDistributor.dll",DWGToBundleTaskAddIn.Resources.SheetLayoutDistributor.dll
 for %%F in ("%ROOT%*.cs" "%ROOT%Properties\*.cs") do >> "%RSP%" echo "%%~fF"
 

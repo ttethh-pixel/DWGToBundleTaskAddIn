@@ -10,9 +10,9 @@ namespace DWGToBundleTaskAddIn
     [ComVisible(true)]
     public class TaskSettingsPage : UserControl
     {
-        private TextBox txtScript, txtBat, txtAcc, txtGs, txtOut, txtPrefix, txtSuffix, txtLog, txtStatusVar, txtTransition;
+        private TextBox txtAcc, txtGs, txtOut, txtPrefix, txtSuffix, txtLog, txtStatusVar, txtTransition;
         private NumericUpDown numTimeout;
-        private CheckBox chkLink;
+        private CheckBox chkLink, migrateLegacy;
 
         public TaskSettingsPage()
         {
@@ -30,24 +30,14 @@ namespace DWGToBundleTaskAddIn
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             for (int r = 0; r < 13; r++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles[0] = new RowStyle(SizeType.Absolute, 120); // строка кода сценария
-
-            // 0 — необязательный код сценария (.bat), вставляется прямо в задачу.
-            layout.Controls.Add(new Label { Text = "&Код сценария (.bat), необяз.:", Dock = DockStyle.Fill, AutoSize = true }, 0, 0);
-            txtScript = new TextBox
+            migrateLegacy = new CheckBox
             {
-                Multiline = true,
-                ScrollBars = ScrollBars.Vertical,
-                Dock = DockStyle.Fill,
-                WordWrap = false,
-                Font = new System.Drawing.Font(System.Drawing.FontFamily.GenericMonospace, 8.25f),
-                AccessibleDescription = "Если заполнено — аддин выполнит этот код как .bat. Пусто — движок, встроенный в DLL, или путь ниже."
+                Text = "Заменить сохранённый BAT прямым запуском AutoCAD и Ghostscript",
+                Dock = DockStyle.Fill, AutoSize = true, Visible = false
             };
-            layout.Controls.Add(txtScript, 1, 0);
-
-            txtBat = AddRow(layout, 1, "Путь к dwg2pdf.bat (необяз.):", "Пусто — движок встроен в DLL (распаковывается в %AppData%\\DWGToBundleTaskAddIn\\engine\\<MVID>)");
-            txtAcc = AddRow(layout, 2, "accoreconsole.exe (необяз.):", "Пусто — из PATH / env / значения bat");
-            txtGs  = AddRow(layout, 3, "gswin64c.exe (необяз.):", "Пусто — из PATH / env / значения bat");
+            AddCell(layout, 0, "", migrateLegacy);
+            txtAcc = AddRow(layout, 2, "accoreconsole.exe (необяз.):", "Пусто — из переменной окружения или стандартного пути");
+            txtGs  = AddRow(layout, 3, "gswin64c.exe (необяз.):", "Пусто — из переменной окружения или стандартного пути");
             txtOut = AddRow(layout, 4, "&Путь результата PDF (от корня хранилища):", "\\PDF\\<Prefix><FileName> — от корня хранилища; или абсолютный путь; токены <SourceId> <SourceFolderPath> <Prefix> <FileName> <FileRev> <%VAR%>");
             txtPrefix = AddRow(layout, 5, "Префикс имени результата (<Prefix>):", "Вставляется в шаблон токеном <Prefix> перед именем. Пусто — имя равно имени чертежа. Пример: «новый», «REV_».");
             txtSuffix = AddRow(layout, 12, "Суффикс имени результата (<Suffix>):", "Вставляется в шаблон токеном <Suffix> сразу после имени, перед расширением .pdf. По умолчанию «новый»: <имя чертежа>новый.pdf.");
@@ -72,14 +62,10 @@ namespace DWGToBundleTaskAddIn
 
             var hint = new Label
             {
-                Text = "Порядок выполнения зашит. Движок: accoreconsole -> цветной PDF -> Ghostscript settransfer -> ч/б PDF.\r\n" +
-                       "Путь результата: относительный задаётся ОТ КОРНЯ ХРАНИЛИЩА (например \\PDF\\<Prefix><FileName>), абсолютный — как есть.\r\n" +
-                       "Префикс имени задаётся полем «Префикс» и подставляется токеном <Prefix>.\r\n" +
-                       "Ручной запуск — пункт контекстного меню «Конвертировать DWG в PDF» (использует значения по умолчанию).\r\n" +
-                       "Приоритет: код сценария в задаче > явный путь к bat > движок, встроенный в DLL.",
+                Text = "Аддин запускает AutoCAD и Ghostscript напрямую.",
                 Dock = DockStyle.Fill, AutoSize = true, ForeColor = System.Drawing.Color.DimGray
             };
-            AddCell(layout, 11, "", hint);
+            AddCell(layout, 1, "", hint);
             Controls.Add(layout);
         }
 
@@ -106,8 +92,8 @@ namespace DWGToBundleTaskAddIn
             {
                 var tp = poCmd.mpoExtra as IEdmTaskProperties;
                 if (tp == null) return;
-                txtScript.Text = Str(tp.GetValEx(Cfg.Script), "");
-                txtBat.Text = Str(tp.GetValEx(Cfg.BatPath), "");
+                migrateLegacy.Checked = false;
+                migrateLegacy.Visible = Cfg.HasLegacyScript(tp.GetValEx(Cfg.BatPath), tp.GetValEx(Cfg.Script));
                 txtAcc.Text = Str(tp.GetValEx(Cfg.AccoreCon), "");
                 txtGs.Text  = Str(tp.GetValEx(Cfg.Ghostscript), "");
                 txtOut.Text = Str(tp.GetValEx(Cfg.OutputPath), Cfg.DefOutput);
@@ -131,8 +117,11 @@ namespace DWGToBundleTaskAddIn
                 var tp = poCmd.mpoExtra as IEdmTaskProperties;
                 if (tp == null) return;
                 poCmd.mbCancel = 0;
-                tp.SetValEx(Cfg.Script, txtScript.Text);
-                tp.SetValEx(Cfg.BatPath, txtBat.Text.Trim());
+                if (migrateLegacy.Checked)
+                {
+                    tp.SetValEx(Cfg.Script, "");
+                    tp.SetValEx(Cfg.BatPath, "");
+                }
                 tp.SetValEx(Cfg.AccoreCon, txtAcc.Text.Trim());
                 tp.SetValEx(Cfg.Ghostscript, txtGs.Text.Trim());
                 tp.SetValEx(Cfg.OutputPath, string.IsNullOrWhiteSpace(txtOut.Text) ? Cfg.DefOutput : txtOut.Text.Trim());

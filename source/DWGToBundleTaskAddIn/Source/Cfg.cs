@@ -34,6 +34,12 @@ namespace DWGToBundleTaskAddIn
         // по pdf=1 (поток срабатывает раньше, чем PDF физически создан). Пусто — переход не выполнять.
         public const string DefTransition = "pdf ок";
 
+        public static bool HasLegacyScript(object path, object script)
+        {
+            return !string.IsNullOrWhiteSpace(Convert.ToString(path)) ||
+                !string.IsNullOrWhiteSpace(Convert.ToString(script));
+        }
+
         public static string TransitionValue(object value)
         {
             return value == null || value is DBNull ? DefTransition : value.ToString().Trim();

@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $gs = (Resolve-Path -LiteralPath $Ghostscript).Path
 $root = [IO.Directory]::CreateDirectory((Join-Path $Scratch ([guid]::NewGuid().ToString('N')))).FullName
 
-# The stub supplies already-plotted pages. The actual embedded batch performs the monochrome pass.
+# The stub supplies already-plotted pages. Each release performs its own monochrome pass.
 $stub = @'
 using System;
 using System.IO;
@@ -16,6 +16,16 @@ class PlotFixture {
     static void Main(string[] args) {
         string source = args[Array.IndexOf(args, "/i") + 1];
         string run = Environment.GetEnvironmentVariable("DWG2PDF_RUN_DIR") ?? Path.GetDirectoryName(source);
+        if (Environment.CurrentDirectory != Path.GetDirectoryName(source)) Environment.Exit(31);
+        if (Path.GetFileNameWithoutExtension(source).StartsWith("fail")) Environment.Exit(35);
+        string report = Environment.GetEnvironmentVariable("DWG2PDF_PAGE_REPORT");
+        if (!string.IsNullOrEmpty(report)) {
+            string script = args[Array.IndexOf(args, "/s") + 1];
+            string[] commands = File.ReadAllLines(script);
+            if (string.Join("|", commands) != "SECURELOAD|0|FILEDIA|0|CMDDIA|0|NETLOAD|SheetLayoutDistributor.dll|DWG_TO_PDF|QUIT|Y")
+                Environment.Exit(32);
+            File.WriteAllText(report, "3");
+        }
         File.Copy(Environment.GetEnvironmentVariable("FIXTURE_PDF"),
             Path.Combine(run, Path.GetFileNameWithoutExtension(source) + ".pdf"));
     }
@@ -25,6 +35,28 @@ class PlotFixture {
 $exe = Join-Path $root 'PlotFixture.exe'
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$exe" (Join-Path $root 'PlotFixture.cs')
 if ($LASTEXITCODE) { throw 'Cannot build fixture.' }
+
+$runnerCode = @'
+using System;
+using System.Diagnostics;
+using System.Reflection;
+class FixtureRunner {
+    static void Main(string[] args) {
+        var assembly = Assembly.LoadFrom(args[0]);
+        var converter = assembly.GetType("DWGToBundleTaskAddIn.DirectConversion", true);
+        var method = converter.GetMethod("ConvertDrawing", BindingFlags.Static | BindingFlags.NonPublic);
+        method.Invoke(null, new object[] {
+            args[1], args[2], "SheetLayoutDistributor.dll", args[3], args[4], args[5],
+            Stopwatch.StartNew(), 55000, true
+        });
+    }
+}
+'@
+$runnerSource = Join-Path $root 'FixtureRunner.cs'
+$runner = Join-Path $root 'FixtureRunner.exe'
+[IO.File]::WriteAllText($runnerSource, $runnerCode)
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$runner" $runnerSource
+if ($LASTEXITCODE) { throw 'Cannot build conversion test runner.' }
 
 $parts = @()
 foreach ($size in @(@(595,842), @(1191,842), @(2384,842))) {
@@ -45,44 +77,72 @@ function Test-Bundle($dll, $label) {
     $batch = Join-Path $dir 'dwg2pdf.bat'
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $dll).Path))
     $resource = $assembly.GetManifestResourceStream('DWGToBundleTaskAddIn.Resources.dwg2pdf.bat')
-    $file = [IO.File]::Create($batch)
-    try { $resource.CopyTo($file) } finally { $file.Dispose(); $resource.Dispose() }
+    if ($resource) {
+        $file = [IO.File]::Create($batch)
+        try { $resource.CopyTo($file) } finally { $file.Dispose(); $resource.Dispose() }
+    }
 
     $fixture = Join-Path $dir 'fixture.pdf'
     $strict = @()
     if ($label -eq 'candidate') { $strict = @('-dPDFSTOPONERROR','-dPDFSTOPONWARNING') }
     & $gs -q -dNOPAUSE -dBATCH @strict -sDEVICE=pdfwrite '-dAutoRotatePages=/None' '-dCompatibilityLevel=1.5' '-dPDFSETTINGS=/prepress' "-sOutputFile=$fixture" @parts
     if ($LASTEXITCODE) { throw 'Cannot merge pages.' }
-    $dwg = Join-Path $dir 'drawing.dwg'
+    $name = if ($resource) { 'drawing' } else { 'drawing %TEMP% & space' }
+    $dwg = Join-Path $dir ($name + '.dwg')
     [IO.File]::WriteAllText($dwg,'fixture')
     $start = New-Object Diagnostics.ProcessStartInfo
-    $start.FileName = 'cmd.exe'
-    $start.Arguments = '/d /c ""{0}" "{1}" "{2}" "{3}""' -f $batch,$dwg,$exe,$gs
+    $report = Join-Path $run 'expected-pages.txt'
+    if ($resource) {
+        $start.FileName = 'cmd.exe'
+        $start.Arguments = '/d /c ""{0}" "{1}" "{2}" "{3}""' -f $batch,$dwg,$exe,$gs
+    } else {
+        $start.FileName = $runner
+        $start.Arguments = '"{0}" "{1}" "{2}" "{3}" "{4}" "{5}"' -f (Resolve-Path -LiteralPath $dll).Path,$exe,$gs,$dwg,$run,$report
+    }
     $start.WorkingDirectory = $dir
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.EnvironmentVariables['FIXTURE_PDF'] = $fixture
     $start.EnvironmentVariables.Remove('DWG2PDF_RUN_DIR')
-    $outputDir = $dir
+    $start.EnvironmentVariables.Remove('DWG2PDF_PAGE_REPORT')
+    $outputDir = $run
+    $start.EnvironmentVariables['DWG2PDF_RUN_DIR'] = $run
     if ($label -eq 'candidate') {
-        $start.EnvironmentVariables['DWG2PDF_RUN_DIR'] = $run
-        $outputDir = $run
-        foreach ($name in 'drawing.pdf','drawing.run.tmp.scr','drawing~mono.tmp.pdf') {
-            [IO.File]::WriteAllText((Join-Path $dir $name),'user data')
+        foreach ($adjacentName in ($name + '.pdf'),($name + '.run.tmp.scr'),($name + '~mono.tmp.pdf')) {
+            [IO.File]::WriteAllText((Join-Path $dir $adjacentName),'user data')
         }
-        $adjacent = [IO.Directory]::CreateDirectory((Join-Path $dir 'drawing.parts')).FullName
+        $adjacent = [IO.Directory]::CreateDirectory((Join-Path $dir ($name + '.parts'))).FullName
         [IO.File]::WriteAllText((Join-Path $adjacent 'sheet.txt'),'user data')
     }
+    if (!$resource) { $start.RedirectStandardError = $true }
     $proc = [Diagnostics.Process]::Start($start)
     try {
-        if (!$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) { throw "Batch failed: $label" }
+        $diagnostics = if (!$resource) { $proc.StandardError.ReadToEndAsync() }
+        if (!$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) { throw "Conversion failed (${label}): $($diagnostics.Result)" }
     } finally { $proc.Dispose() }
     if ($label -eq 'candidate') {
-        foreach ($name in 'drawing.pdf','drawing.run.tmp.scr','drawing~mono.tmp.pdf','drawing.parts/sheet.txt') {
-            if ([IO.File]::ReadAllText((Join-Path $dir $name)) -ne 'user data') { throw "Changed adjacent file: $name" }
+        foreach ($adjacentName in ($name + '.pdf'),($name + '.run.tmp.scr'),($name + '~mono.tmp.pdf'),($name + '.parts/sheet.txt')) {
+            if ([IO.File]::ReadAllText((Join-Path $dir $adjacentName)) -ne 'user data') { throw "Changed adjacent file: $adjacentName" }
         }
     }
-    & $gs -q -dNOPAUSE -dBATCH -dUseCropBox -sDEVICE=ppmraw -r144 "-sOutputFile=$dir/page-%d.ppm" (Join-Path $outputDir 'drawing~mono.tmp.pdf')
+    if (!$resource) {
+        if ([IO.File]::ReadAllText($report) -ne '3') { throw "Wrong plot report: $label" }
+        $failedDwg = Join-Path $dir 'fail.dwg'
+        $failedRun = [IO.Directory]::CreateDirectory((Join-Path $dir 'failed-run')).FullName
+        $failedReport = Join-Path $failedRun 'expected-failed.txt'
+        [IO.File]::WriteAllText($failedDwg,'fixture')
+        $start.Arguments = '"{0}" "{1}" "{2}" "{3}" "{4}" "{5}"' -f (Resolve-Path -LiteralPath $dll).Path,$exe,$gs,$failedDwg,$failedRun,$failedReport
+        $start.RedirectStandardError = $true
+        $failedProcess = [Diagnostics.Process]::Start($start)
+        try {
+            $errorOutput = $failedProcess.StandardError.ReadToEnd()
+            if (!$failedProcess.WaitForExit(60000) -or $failedProcess.ExitCode -eq 0 -or $errorOutput -notmatch '35' -or
+                (Test-Path (Join-Path $failedRun 'grayscale/result.pdf'))) { throw 'AutoCAD failure was not propagated' }
+        } finally { $failedProcess.Dispose() }
+        Write-Host "PASS direct conversion with shell metacharacters and AutoCAD failure ($label)"
+    }
+    $pdfPath = if ($resource) { Join-Path $outputDir ($name + '~mono.tmp.pdf') } else { Join-Path $run 'grayscale/result.pdf' }
+    & $gs -q -dNOPAUSE -dBATCH -dUseCropBox -sDEVICE=ppmraw -r144 "-sOutputFile=$dir/page-%d.ppm" $pdfPath
     if ($LASTEXITCODE) { throw "Rasterization failed: $label" }
 }
 

@@ -7,28 +7,17 @@ namespace DWGToBundleTaskAddIn
 {
     internal static class EngineExtractor
     {
-        private const string ResBat = "dwg2pdf.bat";
         private const string ResDll = "SheetLayoutDistributor.dll";
 
-        public static string EnsureEngine(out string dir)
+        public static string EnsureEngine()
         {
-            dir = "";
-            try
-            {
-                // Each compiled add-in gets its own immutable engine directory.
-                var assembly = Assembly.GetExecutingAssembly();
-                dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "DWGToBundleTaskAddIn", "engine", assembly.ManifestModule.ModuleVersionId.ToString("N"));
-                Directory.CreateDirectory(dir);
-                Extract(assembly, ResBat, Path.Combine(dir, ResBat));
-                Extract(assembly, ResDll, Path.Combine(dir, ResDll));
-                return Path.Combine(dir, ResBat);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log("EnsureEngine: " + ex, Logger.LogLevel.Error);
-                return "";
-            }
+            var assembly = Assembly.GetExecutingAssembly();
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "DWGToBundleTaskAddIn", "engine", assembly.ManifestModule.ModuleVersionId.ToString("N"));
+            Directory.CreateDirectory(dir);
+            string plugin = Path.Combine(dir, ResDll);
+            Extract(assembly, ResDll, plugin);
+            return plugin;
         }
 
         private static void Extract(Assembly assembly, string resource, string target)
