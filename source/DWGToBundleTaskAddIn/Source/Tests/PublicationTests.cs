@@ -20,10 +20,10 @@ internal static class PublicationTests
                 new System.Collections.Generic.KeyValuePair<string,int>("B.pdf", 10) };
             var conflicts = PdfOwnership.ConflictingPaths(plan);
             Check(conflicts.Count==1 && conflicts.Contains("A.pdf"),"same target, different drawing IDs blocked");
-            PdfOwnership.RequireLegacyOwner(new[]{10,10},10);
-            Fails(()=>PdfOwnership.RequireLegacyOwner(new int[0],10),"legacy PDF without source refused");
-            Fails(()=>PdfOwnership.RequireLegacyOwner(new[]{10,20},10),"legacy PDF with two source owners refused");
-            Fails(()=>PdfOwnership.RequireLegacyOwner(new[]{20},10),"legacy PDF linked to another source refused");
+            PdfOwnership.RejectConflictingLegacyOwner(new[]{10,10},10);
+            PdfOwnership.RejectConflictingLegacyOwner(new int[0],10); // Legacy archive PDF without drawing references can be adopted.
+            Fails(()=>PdfOwnership.RejectConflictingLegacyOwner(new[]{10,20},10),"legacy PDF with two source owners refused");
+            Fails(()=>PdfOwnership.RejectConflictingLegacyOwner(new[]{20},10),"legacy PDF linked to another source refused");
             Check(Cfg.DefOutput.Contains("<SourceId>"),"new tasks separate identically named drawings by source ID");
             string input=Path.Combine(root,"new.pdf"), output=Path.Combine(root,"out.pdf");
             File.WriteAllText(input,"VALIDATED NEW CONTENT");

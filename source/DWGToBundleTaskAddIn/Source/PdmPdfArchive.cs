@@ -50,7 +50,7 @@ namespace DWGToBundleTaskAddIn
                         sources.Add(child.FileID);
                 }
             }
-            PdfOwnership.RequireLegacyOwner(sources, _sourceId);
+            PdfOwnership.RejectConflictingLegacyOwner(sources, _sourceId);
             RecordOwner(pdf.Id);
         }
 

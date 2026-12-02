@@ -20,15 +20,12 @@ namespace DWGToBundleTaskAddIn
             return conflicts;
         }
 
-        internal static void RequireLegacyOwner(IEnumerable<int> drawingIds, int sourceId)
+        internal static void RejectConflictingLegacyOwner(IEnumerable<int> drawingIds, int sourceId)
         {
-            bool found = false;
             foreach (int id in drawingIds)
             {
                 if (id != sourceId) throw new IOException("Существующий PDF связан с другим чертежом. ID=" + id);
-                found = true;
             }
-            if (!found) throw new IOException("Владелец существующего PDF не подтверждён. Выберите другой путь или свяжите PDF с исходным DWG в PDM.");
         }
     }
 }

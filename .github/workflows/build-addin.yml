@@ -2,7 +2,7 @@ name: Build add-in DLL
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/direct-conversion-1.0.4']
     paths:
       - 'source/DWGToBundleTaskAddIn/Source/**'
       - 'source/SheetLayoutDistributorNW/SheetLayoutDistributor/**'
@@ -89,7 +89,7 @@ jobs:
           $version = (Get-Content VERSION -Raw).Trim()
           git commit -m "Build add-in DLL $version"
           if ($LASTEXITCODE -ne 0) { throw 'Cannot commit compiled DLL' }
-          git push origin HEAD:main
+          git push origin "HEAD:$env:GITHUB_REF"
           if ($LASTEXITCODE -ne 0) { throw 'Cannot push compiled DLL' }
       - uses: actions/upload-artifact@v7
         with:
