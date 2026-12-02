@@ -34,16 +34,16 @@ namespace SheetLayoutDistributor.Commands
 
         private static string ResolveOutputPath(CommandContext ctx)
         {
+            string dir = Environment.GetEnvironmentVariable("DWG2PDF_RUN_DIR");
+            if (string.IsNullOrWhiteSpace(dir) || !Path.IsPathRooted(dir) || !Directory.Exists(dir))
+                throw new IOException("Не указана временная папка задания DWG2PDF_RUN_DIR.");
             string dwg = ctx.Db.Filename;
-            if (!string.IsNullOrEmpty(dwg))
-            {
-                string dir = Environment.GetEnvironmentVariable("DWG2PDF_RUN_DIR");
-                if (string.IsNullOrEmpty(dir)) dir = Path.GetDirectoryName(dwg);
-                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-                    return Path.Combine(dir,
-                        Path.GetFileNameWithoutExtension(dwg) + ".pdf");
-            }
-            return Path.Combine(Path.GetTempPath(), "SheetLayoutDistributor.pdf");
+            if (string.IsNullOrWhiteSpace(dwg))
+                throw new IOException("Не определён путь исходного чертежа.");
+            string sourceDir = Path.GetDirectoryName(Path.GetFullPath(dwg));
+            if (string.Equals(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar), sourceDir, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Временная папка совпадает с папкой чертежа.");
+            return Path.Combine(dir, Path.GetFileNameWithoutExtension(dwg) + ".pdf");
         }
     }
 }

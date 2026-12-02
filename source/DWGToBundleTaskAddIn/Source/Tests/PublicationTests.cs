@@ -24,7 +24,8 @@ internal static class PublicationTests
             PdfOwnership.RejectConflictingLegacyOwner(new int[0],10); // Legacy archive PDF without drawing references can be adopted.
             Fails(()=>PdfOwnership.RejectConflictingLegacyOwner(new[]{10,20},10),"legacy PDF with two source owners refused");
             Fails(()=>PdfOwnership.RejectConflictingLegacyOwner(new[]{20},10),"legacy PDF linked to another source refused");
-            Check(Cfg.DefOutput.Contains("<SourceId>"),"new tasks separate identically named drawings by source ID");
+            Check(Cfg.OutputFolder(@"\Архив\Подлинники\Входящие\<SourceId>\<Prefix><FileName><Suffix>")==Cfg.DefOutput,"old default maps to incoming folder");
+            Check(Cfg.OutputFolder(@"\Другой архив\")==@"\Другой архив","configured folder retained");
             string input=Path.Combine(root,"new.pdf"), output=Path.Combine(root,"out.pdf");
             File.WriteAllText(input,"VALIDATED NEW CONTENT");
             var vault=new FakeArchive(root);

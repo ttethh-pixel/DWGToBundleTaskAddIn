@@ -25,7 +25,20 @@ namespace DWGToBundleTaskAddIn
         // Суффикс по умолчанию — «новый»: имя результата = <имя чертежа>новый.pdf.
         public const string DefSuffix   = "новый";
         // Путь по умолчанию — в хранилище PDM в папке \Архив\Подлинники\Входящие\ (относительно корня хранилища).
-        public const string DefOutput   = @"\Архив\Подлинники\Входящие\<SourceId>\<Prefix><FileName><Suffix>";
+        public const string DefOutput = @"\Архив\Подлинники\Входящие";
+
+        public static string OutputFolder(string setting)
+        {
+            string path = string.IsNullOrWhiteSpace(setting) ? DefOutput : setting.Trim().Replace('/', '\\').TrimEnd('\\');
+            const string previous = @"\Архив\Подлинники\Входящие\<SourceId>\<Prefix><FileName><Suffix>";
+            if (string.Equals(path, previous, StringComparison.OrdinalIgnoreCase)) return DefOutput;
+            if (path.IndexOf("<SourceFolderPath>", StringComparison.OrdinalIgnoreCase) >= 0) return DefOutput;
+            int separator = path.LastIndexOf('\\');
+            string leaf = path.Substring(separator + 1);
+            if (leaf.Contains("<FileName>"))
+                return separator <= 0 ? DefOutput : path.Substring(0, separator);
+            return path;
+        }
         public const int    DefTimeout  = 25;
         // Переменная-признак в карточке исходника: "1" = корректный PDF опубликован, "0" = корректного PDF нет.
         public const string DefStatusVar = "pdf";

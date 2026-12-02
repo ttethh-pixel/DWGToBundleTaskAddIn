@@ -10,9 +10,9 @@ namespace DWGToBundleTaskAddIn
     [ComVisible(true)]
     public class TaskSettingsPage : UserControl
     {
-        private TextBox txtAcc, txtGs, txtOut, txtPrefix, txtSuffix, txtLog, txtStatusVar, txtTransition;
+        private TextBox txtAcc, txtGs, txtOut, txtLog, txtStatusVar, txtTransition;
         private NumericUpDown numTimeout;
-        private CheckBox chkLink, migrateLegacy;
+        private CheckBox migrateLegacy;
 
         public TaskSettingsPage()
         {
@@ -38,9 +38,7 @@ namespace DWGToBundleTaskAddIn
             AddCell(layout, 0, "", migrateLegacy);
             txtAcc = AddRow(layout, 2, "accoreconsole.exe (необяз.):", "Пусто — из переменной окружения или стандартного пути");
             txtGs  = AddRow(layout, 3, "gswin64c.exe (необяз.):", "Пусто — из переменной окружения или стандартного пути");
-            txtOut = AddRow(layout, 4, "&Путь результата PDF (от корня хранилища):", "\\PDF\\<Prefix><FileName> — от корня хранилища; или абсолютный путь; токены <SourceId> <SourceFolderPath> <Prefix> <FileName> <FileRev> <%VAR%>");
-            txtPrefix = AddRow(layout, 5, "Префикс имени результата (<Prefix>):", "Вставляется в шаблон токеном <Prefix> перед именем. Пусто — имя равно имени чертежа. Пример: «новый», «REV_».");
-            txtSuffix = AddRow(layout, 12, "Суффикс имени результата (<Suffix>):", "Вставляется в шаблон токеном <Suffix> сразу после имени, перед расширением .pdf. По умолчанию «новый»: <имя чертежа>новый.pdf.");
+            txtOut = AddRow(layout, 4, "Папка PDF в хранилище:", @"Например \Архив\Подлинники\Входящие. Имя результата: <имя чертежа>новый.pdf.");
             numTimeout = new NumericUpDown { Minimum = 1, Maximum = 28, Value = Cfg.DefTimeout, Dock = DockStyle.Fill };
             AddCell(layout, 6, "Таймаут, мин (<= 28):", numTimeout);
             AddCell(layout, 7, "", new Label { Text = "Существующий PDF обновляется новой версией без удаления из PDM.", Dock = DockStyle.Fill, AutoSize = true });
@@ -49,16 +47,6 @@ namespace DWGToBundleTaskAddIn
                 "Имя версии‑независимой переменной в карточке DWG/DXF. Задаёт «1» при корректном PDF и «0», когда корректного PDF нет. По умолчанию: pdf.");
             txtTransition = AddRow(layout, 10, "Переход после корректного PDF (имя перехода):",
                 "Админ сам выполняет этот переход над исходным DWG/DXF сразу после подтверждения публикации PDF (заменяет ненадёжный автопереход в потоке по pdf). Пусто — не выполнять. По умолчанию: pdf ок.");
-
-            chkLink = new CheckBox
-            {
-                Text = "Связывать PDF с исходным DWG (Связанные файлы)",
-                Checked = true,
-                Dock = DockStyle.Fill,
-                AutoSize = true,
-                AccessibleDescription = "После публикации PDF как отдельного файла добавить штатную связь PDM «Связанные файлы»: PDF -> исходный DWG. Снятие — PDF грузится без связи."
-            };
-            AddCell(layout, 11, "", chkLink);
 
             var hint = new Label
             {
@@ -96,13 +84,10 @@ namespace DWGToBundleTaskAddIn
                 migrateLegacy.Visible = Cfg.HasLegacyScript(tp.GetValEx(Cfg.BatPath), tp.GetValEx(Cfg.Script));
                 txtAcc.Text = Str(tp.GetValEx(Cfg.AccoreCon), "");
                 txtGs.Text  = Str(tp.GetValEx(Cfg.Ghostscript), "");
-                txtOut.Text = Str(tp.GetValEx(Cfg.OutputPath), Cfg.DefOutput);
-                txtPrefix.Text = Str(tp.GetValEx(Cfg.Prefix), Cfg.DefPrefix);
-                txtSuffix.Text = Str(tp.GetValEx(Cfg.Suffix), Cfg.DefSuffix);
+                txtOut.Text = Cfg.OutputFolder(Str(tp.GetValEx(Cfg.OutputPath), Cfg.DefOutput));
                 txtLog.Text = Str(tp.GetValEx(Cfg.ErrorLog), "");
                 txtStatusVar.Text = Str(tp.GetValEx(Cfg.StatusVar), Cfg.DefStatusVar);
                 txtTransition.Text = Cfg.TransitionValue(tp.GetValEx(Cfg.Transition));
-                chkLink.Checked = Str(tp.GetValEx(Cfg.LinkRefs), "1") != "0";
                 int t;
                 if (int.TryParse(Str(tp.GetValEx(Cfg.TimeoutMin), Cfg.DefTimeout.ToString()), out t))
                     numTimeout.Value = Math.Min(numTimeout.Maximum, Math.Max(numTimeout.Minimum, t));
@@ -125,13 +110,10 @@ namespace DWGToBundleTaskAddIn
                 tp.SetValEx(Cfg.AccoreCon, txtAcc.Text.Trim());
                 tp.SetValEx(Cfg.Ghostscript, txtGs.Text.Trim());
                 tp.SetValEx(Cfg.OutputPath, string.IsNullOrWhiteSpace(txtOut.Text) ? Cfg.DefOutput : txtOut.Text.Trim());
-                tp.SetValEx(Cfg.Prefix, txtPrefix.Text.Trim());
-                tp.SetValEx(Cfg.Suffix, string.IsNullOrWhiteSpace(txtSuffix.Text) ? Cfg.DefSuffix : txtSuffix.Text.Trim());
                 tp.SetValEx(Cfg.TimeoutMin, (int)numTimeout.Value);
                 tp.SetValEx(Cfg.ErrorLog, txtLog.Text.Trim());
                 tp.SetValEx(Cfg.StatusVar, string.IsNullOrWhiteSpace(txtStatusVar.Text) ? Cfg.DefStatusVar : txtStatusVar.Text.Trim());
                 tp.SetValEx(Cfg.Transition, txtTransition.Text.Trim());
-                tp.SetValEx(Cfg.LinkRefs, chkLink.Checked ? "1" : "0");
             }
             catch (Exception ex) { Logger.Log("StoreData: " + ex, Logger.LogLevel.Error); }
         }

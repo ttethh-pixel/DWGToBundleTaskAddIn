@@ -20,7 +20,6 @@ namespace DWGToBundleTaskAddIn
         private string _plugin, _acc, _gs, _outTpl, _errLog, _prefix, _suffix, _statusVar, _transition;
         private int _timeoutMin;
         private bool _configureMergeGhostscript;
-        private bool _linkPdfToSource = true; // связывать PDF с исходным DWG (Связанные файлы PDM)
 
         public BundleTaskExecutor(IEdmVault5 vault) { _vault = vault as IEdmVault11; }
 
@@ -161,7 +160,11 @@ namespace DWGToBundleTaskAddIn
                 try
                 {
                     f.SourceVersion = CheckedInSource(f).CurrentVersion;
-                    f.OutputPath = ParseOutputPath(f.SourceFileId, f.SourceFolderId, _outTpl);
+                    f.OutputPath = ParseOutputPath(f.SourceFileId, f.SourceFolderId, Cfg.OutputFolder(_outTpl) + @"\<FileName>новый");
+                    if (!IsFolderInVault(f.OutputPath))
+                        throw new IOException("Папка результата вне хранилища PDM: " + f.OutputPath);
+                    if (string.Equals(Path.GetDirectoryName(f.OutputPath), Path.GetDirectoryName(f.SourcePath), StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Папка результата совпадает с папкой исходного чертежа: " + f.OutputPath);
                     outputs.Add(new KeyValuePair<string, int>(f.OutputPath, f.SourceFileId));
                 }
                 catch (Exception ex) { f.Error = ex.Message; }
@@ -169,7 +172,11 @@ namespace DWGToBundleTaskAddIn
             var conflicts = PdfOwnership.ConflictingPaths(outputs);
             foreach (var f in files)
                 if (conflicts.Contains(f.OutputPath))
-                    f.Error = "Два исходника дают один PDF: " + f.OutputPath + ". Добавьте <SourceId> в шаблон пути.";
+                    {
+                    var sources = files.FindAll(item => string.Equals(item.OutputPath, f.OutputPath, StringComparison.OrdinalIgnoreCase));
+                    f.Error = "Несколько исходных чертежей для " + f.OutputPath + ": " +
+                        string.Join(", ", sources.ConvertAll(item => item.SourcePath + " (ID " + item.SourceFileId + ")").ToArray());
+                }
         }
 
         private void GetSourceVersion(EdmCmd command, FileItem f, string temp)
@@ -228,7 +235,6 @@ namespace DWGToBundleTaskAddIn
             _transition = RepairMojibake(Cfg.TransitionValue(_instance.GetValEx(Cfg.Transition)));
             int t; if (!int.TryParse(Str(_instance.GetValEx(Cfg.TimeoutMin), Cfg.DefTimeout.ToString()), out t)) t = Cfg.DefTimeout;
             _timeoutMin = Math.Max(1, Math.Min(28, t));
-            _linkPdfToSource = Str(_instance.GetValEx(Cfg.LinkRefs), "1") != "0";
 
         }
 
@@ -436,7 +442,6 @@ namespace DWGToBundleTaskAddIn
             _statusVar = Cfg.DefStatusVar;
             _transition = Cfg.DefTransition;
             _timeoutMin = Cfg.DefTimeout;
-            _linkPdfToSource = true;
         }
 
         private List<FileItem> CollectMenu(EdmCmdData[] data)
@@ -608,25 +613,17 @@ namespace DWGToBundleTaskAddIn
                     CheckedInSource(f);
                     try
                     {
-                        if (IsFolderInVault(f.OutputPath))
-                            PdfPublication.Save(new PdmPdfArchive(_vault, f.SourceFileId), f.OutputPath, f.TempPdf, temp,
-                                (original, saved) => PdfValidator.RequireSamePages(original, saved,
-                                    _gs, temp, _timeoutMin * 60000));
-                        else
-                            PdfPublication.SaveOutsideVault(f.OutputPath, f.TempPdf, _vault.Name + "/" + f.SourceFileId);
+                        PdfPublication.Save(new PdmPdfArchive(_vault, f.SourceFileId), f.OutputPath, f.TempPdf, temp,
+                            (original, saved) => PdfValidator.RequireSamePages(original, saved,
+                                _gs, temp, _timeoutMin * 60000));
                         Logger.Log("PDF проверен и сохранён: " + f.OutputPath);
-                        // Штатная связь PDM «Связанные файлы»: PDF -> исходный DWG. Выполняется только для
-                        // PDF внутри хранилища и не отменяет уже корректную публикацию при любой ошибке связи.
-                        if (_linkPdfToSource && IsFolderInVault(f.OutputPath))
+                        try { LinkPdfToSource(f.SourceFileId, f.SourceFolderId, f.OutputPath); }
+                        catch (Exception linkError)
                         {
-                            try { LinkPdfToSource(f.SourceFileId, f.SourceFolderId, f.OutputPath); }
-                            catch (Exception linkError)
-                            {
-                                f.Success = false;
-                                f.Error = "PDF опубликован, но связь с исходником не создана: " + linkError.Message;
-                                Logger.Log(f.Error, Logger.LogLevel.Error);
-                                return;
-                            }
+                            f.Success = false;
+                            f.Error = "PDF опубликован, но связь с исходником не создана: " + linkError.Message;
+                            Logger.Log(f.Error, Logger.LogLevel.Error);
+                            return;
                         }
                         // Корректный PDF опубликован -> помечаем карточку исходника переменной-признаком = 1.
                         try

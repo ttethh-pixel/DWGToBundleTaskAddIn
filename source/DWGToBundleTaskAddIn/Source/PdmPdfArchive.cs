@@ -29,15 +29,18 @@ namespace DWGToBundleTaskAddIn
         {
             var dictionary = _vault.GetDictionary(Owners, true);
             string owner;
-            if (dictionary.LongGetAt(pdf.Id, out owner))
+            bool recorded = dictionary.LongGetAt(pdf.Id, out owner);
+            var current = GetDrawingLabel(_sourceId);
+            var matches = new Dictionary<int, string>();
+            matches[_sourceId] = current;
+            if (recorded && owner != _sourceId.ToString(System.Globalization.CultureInfo.InvariantCulture))
             {
-                if (owner == _sourceId.ToString(System.Globalization.CultureInfo.InvariantCulture)) return;
-                throw new IOException("Путь PDF занят исходником ID=" + owner + ". Выберите уникальный шаблон с <SourceId>.");
+                int previous;
+                if (!int.TryParse(owner, out previous)) throw new IOException("Некорректный ID владельца PDF: " + owner);
+                matches[previous] = GetDrawingLabel(previous);
             }
-
-            // Older releases stored ownership only in the PDF -> drawing references.
             var tree = file.GetReferenceTree(pdf.FolderId, pdf.Version);
-            var sources = new List<int>();
+            string sourceName = Path.GetFileNameWithoutExtension(((IEdmFile5)_vault.GetObject(EdmObjectType.EdmObject_File, _sourceId)).Name);
             if (tree != null)
             {
                 string project = null;
@@ -45,13 +48,26 @@ namespace DWGToBundleTaskAddIn
                 while (pos != null && !pos.IsNull)
                 {
                     var child = tree.GetNextChild(pos);
-                    if (child.FileID == _sourceId || string.Equals(Path.GetExtension(child.Name), ".dwg", StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(Path.GetExtension(child.Name), ".dxf", StringComparison.OrdinalIgnoreCase))
-                        sources.Add(child.FileID);
+                    if (child == null) continue;
+                    string ext = Path.GetExtension(child.Name);
+                    if ((string.Equals(ext, ".dwg", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(ext, ".dxf", StringComparison.OrdinalIgnoreCase)) &&
+                        string.Equals(Path.GetFileNameWithoutExtension(child.Name), sourceName, StringComparison.OrdinalIgnoreCase))
+                        matches[child.FileID] = GetDrawingLabel(child.FileID);
                 }
             }
-            PdfOwnership.RejectConflictingLegacyOwner(sources, _sourceId);
-            RecordOwner(pdf.Id);
+            if (matches.Count > 1)
+                throw new IOException("Несколько исходных чертежей претендуют на PDF " + pdf.LocalPath + ": " +
+                    string.Join(", ", new List<string>(matches.Values).ToArray()));
+            if (!recorded) RecordOwner(pdf.Id);
+        }
+
+        private string GetDrawingLabel(int id)
+        {
+            var file = _vault.GetObject(EdmObjectType.EdmObject_File, id) as IEdmFile5;
+            if (file == null) return "ID " + id;
+            var pos = file.GetFirstFolderPosition();
+            return (pos == null || pos.IsNull ? file.Name : file.GetLocalPath(file.GetNextFolder(pos).ID)) + " | ID " + id;
         }
 
         public ArchivePdf Find(string output)
