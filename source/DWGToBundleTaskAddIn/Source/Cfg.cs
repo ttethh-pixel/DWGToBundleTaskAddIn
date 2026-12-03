@@ -5,6 +5,7 @@ namespace DWGToBundleTaskAddIn
     // Единые имена переменных задачи и значения по умолчанию.
     internal static class Cfg
     {
+        public const string ContextMenuPath = "DWG2PDM_ContextMenuPath";
         public const string Script      = "DWG2PDM_Script";   // тело .bat прямо в задаче (необяз.)
         public const string BatPath     = "DWG2PDM_BatPath";  // необязательный override пути к bat
         public const string AccoreCon   = "DWG2PDM_Accoreconsole";
@@ -55,9 +56,9 @@ namespace DWGToBundleTaskAddIn
 
         public static bool ShouldAttemptTransition(string transition, string state)
         {
-            string normalized = string.Concat(transition.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
-            return !string.Equals(normalized, "pdfок", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals((state ?? "").Trim(), "Для проверки новых PDF из DWG через задачу", StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(transition)) return false;
+            string current = string.Join(" ", (state ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+            return string.Equals(current, "Для проверки новых PDF из DWG через задачу", StringComparison.OrdinalIgnoreCase);
         }
 
         public static string TransitionValue(object value)

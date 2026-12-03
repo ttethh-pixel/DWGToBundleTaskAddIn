@@ -10,7 +10,7 @@ namespace DWGToBundleTaskAddIn
     [ComVisible(true)]
     public class TaskSettingsPage : UserControl
     {
-        private TextBox txtAcc, txtGs, txtOut, txtLog, txtStatusVar, txtTransition;
+        private TextBox txtAcc, txtGs, txtOut, txtLog, txtStatusVar, txtTransition, txtContextMenu;
         private NumericUpDown numTimeout;
         private CheckBox migrateLegacy;
 
@@ -48,6 +48,12 @@ namespace DWGToBundleTaskAddIn
             txtTransition = AddRow(layout, 10, "Переход после корректного PDF (имя перехода):",
                 "Задача выполняет этот переход над исходным DWG/DXF сразу после подтверждения публикации PDF (заменяет ненадёжный автопереход в потоке по pdf). Пусто — не выполнять. По умолчанию: pdf ок.");
 
+            txtContextMenu = AddRow(layout, 11, "Команда в контекстном меню:", @"Например: Печать\DWG в PDF (AutoCAD)");
+            AddCell(layout, 12, "", new Label {
+                Text = @"Пример: Печать\DWG в PDF (AutoCAD). Оставьте пустым, чтобы скрыть команду.",
+                AutoSize = true, Dock = DockStyle.Fill
+            });
+
             var hint = new Label
             {
                 Text = "Аддин запускает AutoCAD и Ghostscript напрямую.",
@@ -82,6 +88,7 @@ namespace DWGToBundleTaskAddIn
                 if (tp == null) return;
                 migrateLegacy.Checked = false;
                 migrateLegacy.Visible = Cfg.HasLegacyScript(tp.GetValEx(Cfg.BatPath), tp.GetValEx(Cfg.Script));
+                txtContextMenu.Text = Str(tp.GetValEx(Cfg.ContextMenuPath), "");
                 txtAcc.Text = Str(tp.GetValEx(Cfg.AccoreCon), "");
                 txtGs.Text  = Str(tp.GetValEx(Cfg.Ghostscript), "");
                 txtOut.Text = Cfg.OutputFolder(Str(tp.GetValEx(Cfg.OutputPath), Cfg.DefOutput));
@@ -102,6 +109,12 @@ namespace DWGToBundleTaskAddIn
                 var tp = poCmd.mpoExtra as IEdmTaskProperties;
                 if (tp == null) return;
                 poCmd.mbCancel = 0;
+                string menuPath = txtContextMenu.Text.Trim();
+                if (menuPath.Length > 0)
+                    foreach (string part in menuPath.Split('\\'))
+                        if (string.IsNullOrWhiteSpace(part))
+                            throw new ArgumentException("Укажите название для каждого уровня меню или очистите поле.");
+
                 if (migrateLegacy.Checked)
                 {
                     tp.SetValEx(Cfg.Script, "");
@@ -114,8 +127,15 @@ namespace DWGToBundleTaskAddIn
                 tp.SetValEx(Cfg.ErrorLog, txtLog.Text.Trim());
                 tp.SetValEx(Cfg.StatusVar, string.IsNullOrWhiteSpace(txtStatusVar.Text) ? Cfg.DefStatusVar : txtStatusVar.Text.Trim());
                 tp.SetValEx(Cfg.Transition, txtTransition.Text.Trim());
+                DwgBundleAddIn.SetTaskMenu(tp, menuPath);
+                tp.SetValEx(Cfg.ContextMenuPath, menuPath);
             }
-            catch (Exception ex) { Logger.Log("StoreData: " + ex, Logger.LogLevel.Error); }
+            catch (Exception ex)
+            {
+                poCmd.mbCancel = 1;
+                Logger.Log("Сохранение настроек: " + ex, Logger.LogLevel.Error);
+                MessageBox.Show(this, ex.Message, "Не удалось сохранить настройки задачи", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private static string Str(object o, string def)

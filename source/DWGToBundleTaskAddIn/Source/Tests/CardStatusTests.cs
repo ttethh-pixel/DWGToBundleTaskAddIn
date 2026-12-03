@@ -36,7 +36,10 @@ internal static class CardStatusTests
         Check(Cfg.ShouldAttemptTransition("pdf ок", "Для проверки новых PDF из DWG через задачу"), "PDF transition in review state");
         Check(!Cfg.ShouldAttemptTransition("PDF ОК", "В работе"), "skip PDF transition outside review");
         Check(!Cfg.ShouldAttemptTransition("pdf ок", null), "skip PDF transition without state");
-        Check(Cfg.ShouldAttemptTransition("Другой переход", "В работе"), "preserve separately configured transition");
+        Check(!Cfg.ShouldAttemptTransition("Другой переход", "В работе"), "skip custom transition outside review");
+        Check(!Cfg.ShouldAttemptTransition("PDF OK", "В работе"), "skip Latin OK outside review");
+        Check(Cfg.ShouldAttemptTransition("Другой переход", " Для проверки  новых PDF из DWG через задачу "), "custom transition allowed in review");
+        Check(!Cfg.ShouldAttemptTransition("", "Для проверки новых PDF из DWG через задачу"), "empty transition disabled");
         return count;
     }
 }

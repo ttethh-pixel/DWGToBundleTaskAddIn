@@ -71,12 +71,6 @@ namespace DWGToBundleTaskAddIn
             var tp = poCmd.mpoExtra as IEdmTaskProperties;
             if (tp == null) return;
             tp.TaskFlags = 23;
-            tp.SetMenuCmds(new[] { new EdmTaskMenuCmd {
-                mlCmdID = MenuCmdId,
-                mbsMenuString = "Конвертировать DWG в PDF (AutoCAD)",
-                mlEdmMenuFlags = (int)(EdmMenuFlags.EdmMenu_OnlyFiles | EdmMenuFlags.EdmMenu_MustHaveSelection),
-                mbsStatusBarHelp = "Запустить задачу конвертации DWG/DXF в PDF"
-            } });
             _page = new TaskSettingsPage();
             _page.CreateControl();
             _page.LoadData(ref poCmd);
@@ -87,6 +81,16 @@ namespace DWGToBundleTaskAddIn
                 mpoPageImpl = _page
             };
             tp.SetSetupPages(new[] { sp });
+        }
+
+        internal static void SetTaskMenu(IEdmTaskProperties tp, string path)
+        {
+            tp.SetMenuCmds(path.Length == 0 ? new EdmTaskMenuCmd[0] : new[] { new EdmTaskMenuCmd {
+                mlCmdID = MenuCmdId,
+                mbsMenuString = path,
+                mlEdmMenuFlags = (int)(EdmMenuFlags.EdmMenu_OnlyFiles | EdmMenuFlags.EdmMenu_MustHaveSelection),
+                mbsStatusBarHelp = "Запустить задачу конвертации DWG/DXF в PDF"
+            } });
         }
 
         private void OnTaskSetupButton(ref EdmCmd poCmd)

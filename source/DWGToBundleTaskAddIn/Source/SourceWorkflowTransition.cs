@@ -24,15 +24,11 @@ namespace DWGToBundleTaskAddIn
             if (!Cfg.ShouldAttemptTransition(name, stateName))
                 return "Переход «" + name + "» пропущен. Текущее состояние: «" + stateName + "».";
 
-            if (state == null)
-                throw new InvalidOperationException("У исходного файла нет текущего состояния (рабочий процесс не настроен).");
-
             List<IEdmTransition5> available = Collect(state);
-            string dump = Describe(available);
 
             IEdmTransition5 transition = Match(available, name);
             if (transition == null)
-                throw new InvalidOperationException("Переход «" + name + "» недоступен из состояния «" + stateName + "». Доступны: " + dump);
+                throw new InvalidOperationException("Переход «" + name + "» недоступен из состояния «" + stateName + "».");
 
             if (!transition.CheckPermission())
                 throw new UnauthorizedAccessException("Нет прав на переход «" + name + "».");
@@ -57,8 +53,7 @@ namespace DWGToBundleTaskAddIn
             string now = file.CurrentState != null ? file.CurrentState.Name : "?";
             if (file.CurrentState == null || file.CurrentState.ID != transition.ToStateID)
                 throw new InvalidOperationException("Переход не подтверждён: ожидалось «" + to + "», получено «" + now + "».");
-            return "выполнен переход «" + (transition.Name ?? name) + "»: " + from + " -> " + now +
-                   " [было доступно: " + dump + "]";
+            return "выполнен переход «" + (transition.Name ?? name) + "»: " + from + " -> " + now;
         }
 
         // Только исходящие переходы текущего состояния.
@@ -96,20 +91,6 @@ namespace DWGToBundleTaskAddIn
         {
             try { return t.ToState != null ? (t.ToState.Name ?? t.ToStateID.ToString()) : t.ToStateID.ToString(); }
             catch { return t.ToStateID.ToString(); }
-        }
-
-        private static string Describe(List<IEdmTransition5> transitions)
-        {
-            if (transitions.Count == 0) return "(нет доступных переходов)";
-            var sb = new StringBuilder();
-            for (int i = 0; i < transitions.Count; i++)
-            {
-                var t = transitions[i];
-                if (i > 0) sb.Append("; ");
-                sb.Append("«").Append(t.Name ?? "(без имени)").Append("» -> ").Append(TargetName(t));
-                try { if (!t.CheckPermission()) sb.Append(" [нет прав]"); } catch { }
-            }
-            return sb.ToString();
         }
     }
 }
