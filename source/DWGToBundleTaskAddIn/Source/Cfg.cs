@@ -53,6 +53,13 @@ namespace DWGToBundleTaskAddIn
                 !string.IsNullOrWhiteSpace(Convert.ToString(script));
         }
 
+        public static bool ShouldAttemptTransition(string transition, string state)
+        {
+            string normalized = string.Concat(transition.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+            return !string.Equals(normalized, "pdfок", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals((state ?? "").Trim(), "Для проверки новых PDF из DWG через задачу", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static string TransitionValue(object value)
         {
             return value == null || value is DBNull ? DefTransition : value.ToString().Trim();

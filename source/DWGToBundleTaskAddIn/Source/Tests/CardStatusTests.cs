@@ -33,6 +33,10 @@ internal static class CardStatusTests
         Check(Cfg.TransitionValue(null)==Cfg.DefTransition,"missing setting uses default");
         Check(!Cfg.HasLegacyScript(null, DBNull.Value) && !Cfg.HasLegacyScript("", " "), "built-in tasks migrate automatically");
         Check(Cfg.HasLegacyScript("custom.bat", "") && Cfg.HasLegacyScript("", "@echo off"), "legacy overrides require confirmation");
+        Check(Cfg.ShouldAttemptTransition("pdf ок", "Для проверки новых PDF из DWG через задачу"), "PDF transition in review state");
+        Check(!Cfg.ShouldAttemptTransition("PDF ОК", "В работе"), "skip PDF transition outside review");
+        Check(!Cfg.ShouldAttemptTransition("pdf ок", null), "skip PDF transition without state");
+        Check(Cfg.ShouldAttemptTransition("Другой переход", "В работе"), "preserve separately configured transition");
         return count;
     }
 }

@@ -20,10 +20,13 @@ namespace DWGToBundleTaskAddIn
             file.Refresh();
 
             IEdmState5 state = file.CurrentState;
+            string stateName = state == null ? "" : state.Name ?? "";
+            if (!Cfg.ShouldAttemptTransition(name, stateName))
+                return "Переход «" + name + "» пропущен. Текущее состояние: «" + stateName + "».";
+
             if (state == null)
                 throw new InvalidOperationException("У исходного файла нет текущего состояния (рабочий процесс не настроен).");
 
-            string stateName = state.Name ?? "";
             List<IEdmTransition5> available = Collect(state);
             string dump = Describe(available);
 
