@@ -25,8 +25,10 @@ namespace SheetLayoutDistributor.Commands
             // 2. Экспорт всех листов в PDF (PC3+CTB уже заданы → монохром, 1:1).
             var ctx = new CommandContext();
             ctx.InitLogger("export_log.txt");
+            var exporter = new PdfExportService();
+            if (sheets.Count == 0) sheets = exporter.GetSheets(ctx);
             string outPdf = ResolveOutputPath(ctx);
-            var saved = new PdfExportService().ExportSheetsToPdf(ctx, outPdf, sheets);
+            var saved = exporter.ExportSheetsToPdf(ctx, outPdf, sheets);
             string report = Environment.GetEnvironmentVariable("DWG2PDF_PAGE_REPORT");
             if (saved != null && !string.IsNullOrEmpty(report))
                 File.WriteAllText(report, sheets.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -43,7 +45,8 @@ namespace SheetLayoutDistributor.Commands
             string sourceDir = Path.GetDirectoryName(Path.GetFullPath(dwg));
             if (string.Equals(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar), sourceDir, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Временная папка совпадает с папкой чертежа.");
-            return Path.Combine(dir, Path.GetFileNameWithoutExtension(dwg) + ".pdf");
+            string target = Environment.GetEnvironmentVariable("DWG2PDF_OUTPUT_NAME");
+            return Path.Combine(dir, string.IsNullOrWhiteSpace(target) ? Path.GetFileNameWithoutExtension(dwg) + ".pdf" : Path.GetFileName(target));
         }
     }
 }

@@ -23,16 +23,32 @@ namespace SheetLayoutDistributor.Core.Services
         /// <summary>Собрать листы-раскладки (Лист_N) в порядке возрастания N.</summary>
         public List<(string Name, ObjectId Id)> GetSheets(ICommandContext ctx)
         {
+            var paper = new List<(string name, ObjectId id, int order)>();
             var named = new List<(string name, ObjectId id)>();
             using Transaction tr = ctx.Db.TransactionManager.StartTransaction();
             var dict = (DBDictionary)tr.GetObject(ctx.Db.LayoutDictionaryId, OpenMode.ForRead);
             foreach (DictionaryEntry de in dict)
             {
                 string nm = (string)de.Key;
-                if (!nm.StartsWith(LayoutPrefix, StringComparison.Ordinal)) continue;
-                named.Add((nm, (ObjectId)de.Value));
+                ObjectId id = (ObjectId)de.Value;
+                if (nm.StartsWith(LayoutPrefix, StringComparison.OrdinalIgnoreCase))
+                    named.Add((nm, id));
+                else
+                {
+                    var layout = (Layout)tr.GetObject(id, OpenMode.ForRead);
+                    if (layout.ModelType) continue;
+                    var block = (BlockTableRecord)tr.GetObject(layout.BlockTableRecordId, OpenMode.ForRead);
+                    foreach (ObjectId entityId in block)
+                    {
+                        var entity = tr.GetObject(entityId, OpenMode.ForRead) as Entity;
+                        if (entity == null || entity.IsErased || (entity is Viewport vp && vp.Number == 1)) continue;
+                        paper.Add((nm, id, layout.TabOrder));
+                        break;
+                    }
+                }
             }
             tr.Commit();
+            if (named.Count == 0) return paper.OrderBy(x => x.order).Select(x => (x.name, x.id)).ToList();
             return named.OrderBy(x => SheetNumber(x.name)).Select(x => (x.name, x.id)).ToList();
         }
 
@@ -47,7 +63,7 @@ namespace SheetLayoutDistributor.Core.Services
         {
             if (sheets.Count == 0)
             {
-                ctx.LogWarn("Нет листов (Лист_*) для экспорта.");
+                ctx.LogWarn("Рамки не найдены, в DWG нет готовых листов с содержимым для печати.");
                 return null;
             }
 
@@ -103,8 +119,17 @@ namespace SheetLayoutDistributor.Core.Services
                         }
                         catch (Exception vex)
                         {
-                            ctx.LogError($"Validate() не прошёл для '{name}': {vex.Message}");
-                            continue;
+                            try
+                            {
+                                if (!SetFitRetry(ctx, id)) throw;
+                                pi = new PlotInfo { Layout = id };
+                                validator.Validate(pi);
+                            }
+                            catch (Exception retry)
+                            {
+                                ctx.LogError($"Лист '{name}': настройки печати отклонены ({vex.Message}); повтор: {retry.Message}");
+                                continue;
+                            }
                         }
 
                         // Файл-часть с ASCII-именем (GS-32 иногда спотыкается о кириллицу в имени файла).
@@ -333,7 +358,7 @@ namespace SheetLayoutDistributor.Core.Services
                 };
                 // -dAutoRotatePages=/None — сохранять альбомную/книжную ориентацию каждого листа как есть.
                 psi.Arguments =
-                    "-dPDFSTOPONERROR -dPDFSTOPONWARNING -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -dAutoRotatePages=/None " +
+                    "-dPDFSTOPONERROR -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -dAutoRotatePages=/None " +
                     "-dCompatibilityLevel=1.5 -dPDFSETTINGS=/prepress " +
                     $"-sOutputFile=\"{pdfPath}\" " +
                     string.Join(" ", partPaths.Select(p => $"\"{p}\""));
@@ -341,6 +366,8 @@ namespace SheetLayoutDistributor.Core.Services
                 ctx.LogDebug($"  склейка {partPaths.Count} ч. → {Path.GetFileName(gs)}");
                 using (Process pr = Process.Start(psi))
                 {
+                    string detail = "";
+                    pr.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) detail = e.Data; };
                     pr.BeginOutputReadLine();
                     pr.BeginErrorReadLine();
                     if (!pr.WaitForExit(180000))
@@ -352,7 +379,7 @@ namespace SheetLayoutDistributor.Core.Services
                     pr.WaitForExit();
                     if (pr.ExitCode != 0 || !File.Exists(pdfPath))
                     {
-                        ctx.LogError($"  склейка PDF не удалась (код {pr.ExitCode}).");
+                        ctx.LogError($"  склейка PDF не удалась (код {pr.ExitCode}). {detail}");
                         return false;
                     }
                 }

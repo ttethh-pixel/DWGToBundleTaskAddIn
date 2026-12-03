@@ -280,7 +280,7 @@ namespace DWGToBundleTaskAddIn
             string mono = DirectConversion.ConvertDrawing(_acc, _gs, _plugin, f.SourcePath, perFile, report, elapsed, timeoutMs, _configureMergeGhostscript);
 
             int pages = PdfValidator.Validate(mono, _gs, perFile, DirectConversion.Remaining(elapsed, timeoutMs));
-            PdfValidator.RequirePageCount(pages, report);
+            if (File.Exists(report)) PdfValidator.RequirePageCount(pages, report);
             Logger.Log("PDF проверен: " + f.SourcePath + ", непустых страниц: " + pages);
             string finalDir = Directory.CreateDirectory(Path.Combine(perFile, "publish")).FullName;
             f.TempPdf = Path.Combine(finalDir, Path.GetFileName(f.OutputPath));

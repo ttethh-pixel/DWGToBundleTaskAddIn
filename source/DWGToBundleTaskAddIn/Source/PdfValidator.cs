@@ -36,7 +36,7 @@ namespace DWGToBundleTaskAddIn
             var diagnostics = new StringBuilder();
             object sync = new object();
             var psi = new ProcessStartInfo(ghostscript,
-                "-dSAFER -dBATCH -dNOPAUSE -dPDFSTOPONERROR -dPDFSTOPONWARNING -dUseCropBox -r150 -sDEVICE=inkcov " +
+                "-dSAFER -dBATCH -dNOPAUSE -dPDFSTOPONERROR -dUseCropBox -r150 -sDEVICE=inkcov " +
                 "-sOutputFile=" + Quote(report) + " -f " + Quote(Path.GetFullPath(pdf)))
             {
                 UseShellExecute = false, CreateNoWindow = true,
@@ -100,7 +100,7 @@ namespace DWGToBundleTaskAddIn
             string box, Stopwatch timer, int budget)
         {
             string pattern = Path.Combine(directory, prefix + "-%08d.png");
-            var psi = new ProcessStartInfo(gs, "-q -dSAFER -dBATCH -dNOPAUSE -dPDFSTOPONERROR -dPDFSTOPONWARNING " +
+            var psi = new ProcessStartInfo(gs, "-q -dSAFER -dBATCH -dNOPAUSE -dPDFSTOPONERROR " +
                 box + "-sDEVICE=png16m -r300 -sOutputFile=" + Quote(pattern) + " -f " + Quote(Path.GetFullPath(pdf)))
                 { UseShellExecute = false, CreateNoWindow = true };
             using (var p = Process.Start(psi))

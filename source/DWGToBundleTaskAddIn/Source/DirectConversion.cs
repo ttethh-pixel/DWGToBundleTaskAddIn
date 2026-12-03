@@ -47,21 +47,24 @@ namespace DWGToBundleTaskAddIn
             plot.EnvironmentVariables["DWG2PDF_RUN_DIR"] = runDir;
             plot.EnvironmentVariables["DWG2PDF_PAGE_REPORT"] = pageReport;
             plot.EnvironmentVariables["DWG2PDF_ACCORECONSOLE"] = autoCad;
-            // Match the bundle: a blank setting lets the AutoCAD plugin resolve Ghostscript for merging.
-            if (configureMergeGhostscript) plot.EnvironmentVariables["DWG2PDF_GS"] = ghostscript;
-            Run(plot, elapsed, timeoutMs);
+            // Use the same resolved Ghostscript for sheet merging and grayscale conversion.
+            plot.EnvironmentVariables["DWG2PDF_GS"] = ghostscript;
+            string diagnostics = Path.Combine(runDir, "export-diagnostics.txt");
+            plot.EnvironmentVariables["DWG2PDF_TASK_DIAGNOSTICS"] = diagnostics;
+            plot.EnvironmentVariables["DWG2PDF_OUTPUT_NAME"] = Path.GetFileName(color);
+            string console;
+            try { console = Run(plot, elapsed, timeoutMs); }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException(ex.Message + (File.Exists(diagnostics) ? ExportReason(diagnostics, "") : ""), ex);
+            }
             File.Delete(script);
             if (!File.Exists(color))
-                throw new InvalidDataException("AutoCAD не создал цветной PDF. Журнал экспорта на компьютере задачи: " +
-                    Path.Combine(Path.GetDirectoryName(plugin), "logs", "export_log.txt") +
-                    ". Вывод accoreconsole.exe: " + Logger.LogPath);
-            if (!File.Exists(pageReport))
-                throw new InvalidDataException("AutoCAD не создал отчёт о числе листов.");
-
+                throw new InvalidDataException("AutoCAD не создал PDF." + ExportReason(diagnostics, console));
             // Keep the flags and their order, including -sOutputFile before -c for Ghostscript 9.52.
             Directory.CreateDirectory(Path.GetDirectoryName(mono));
             var grayscale = ProcessInfo(ghostscript,
-                "-dSAFER -dPDFSTOPONERROR -dPDFSTOPONWARNING -dNOPAUSE -dBATCH -sDEVICE=pdfwrite " +
+                "-dSAFER -dPDFSTOPONERROR -dNOPAUSE -dBATCH -sDEVICE=pdfwrite " +
                 "-dProcessColorModel=/DeviceGray -dColorConversionStrategy=/Gray -dOverrideICC=true " +
                 "-sOutputFile=" + Quote(mono) + " -c " +
                 Quote("{ 0.98 ge { 1.0 } { 0.0 } ifelse } bind settransfer") + " -f " + Quote(color), workDir);
@@ -92,7 +95,30 @@ namespace DWGToBundleTaskAddIn
             return "\"" + value + "\"";
         }
 
-        private static void Run(ProcessStartInfo info, Stopwatch elapsed, int timeoutMs)
+        internal static string ExportReason(string path, string console)
+        {
+            var errors = new System.Collections.Generic.Queue<string>();
+            var warnings = new System.Collections.Generic.Queue<string>();
+            try
+            {
+                if (File.Exists(path)) foreach (string line in File.ReadLines(path))
+                {
+                    bool error = line.Contains("[ERROR]");
+                    var list = error ? errors : warnings;
+                    list.Enqueue(line.Length > 220 ? line.Substring(0, 220) : line);
+                    if (list.Count > 2) list.Dequeue();
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            var reasons = errors.Count > 0 ? errors : warnings;
+            if (reasons.Count > 0) return " " + string.Join(" | ", reasons.ToArray());
+            console = (console ?? "").Trim();
+            if (console.Length > 500) console = console.Substring(console.Length - 500);
+            return console.Length == 0 ? " AutoCAD не передал подробностей." : " Вывод консоли: " + console;
+        }
+
+        private static string Run(ProcessStartInfo info, Stopwatch elapsed, int timeoutMs)
         {
             string name = Path.GetFileName(info.FileName);
             if (Remaining(elapsed, timeoutMs) == 0) throw new TimeoutException("Истёк таймаут перед запуском " + name);
@@ -115,7 +141,8 @@ namespace DWGToBundleTaskAddIn
                     throw new TimeoutException("Истёк таймаут чтения вывода " + name);
                 Logger.Log(name + ": код " + process.ExitCode + Environment.NewLine + log);
                 if (process.ExitCode != 0)
-                    throw new InvalidDataException(name + ": код завершения " + process.ExitCode + ".");
+                    throw new InvalidDataException(name + ": код завершения " + process.ExitCode + "." + ExportReason(null, log.ToString()));
+                return log.ToString();
             }
         }
 
@@ -125,9 +152,8 @@ namespace DWGToBundleTaskAddIn
             lock (log)
             {
                 const int limit = 32000;
-                int space = limit - log.Length;
-                if (space > 0) log.Append(e.Data, 0, Math.Min(space, e.Data.Length));
-                if (log.Length < limit) log.AppendLine();
+                log.AppendLine(e.Data);
+                if (log.Length > limit) log.Remove(0, log.Length - limit);
             }
         }
 

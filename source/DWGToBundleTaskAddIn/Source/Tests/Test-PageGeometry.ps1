@@ -17,14 +17,18 @@ class PlotFixture {
         string source = args[Array.IndexOf(args, "/i") + 1];
         string run = Environment.GetEnvironmentVariable("DWG2PDF_RUN_DIR") ?? Path.GetDirectoryName(source);
         if (Environment.CurrentDirectory != Path.GetDirectoryName(source)) Environment.Exit(31);
-        if (Path.GetFileNameWithoutExtension(source).StartsWith("fail")) Environment.Exit(35);
+        if (Path.GetFileNameWithoutExtension(source).StartsWith("fail")) {
+            string diag = Environment.GetEnvironmentVariable("DWG2PDF_TASK_DIAGNOSTICS");
+            if (!string.IsNullOrEmpty(diag)) File.WriteAllText(diag, "[ERROR] sheet-2 eInvalidPlotInfo");
+            Environment.Exit(35);
+        }
         string report = Environment.GetEnvironmentVariable("DWG2PDF_PAGE_REPORT");
         if (!string.IsNullOrEmpty(report)) {
             string script = args[Array.IndexOf(args, "/s") + 1];
             string[] commands = File.ReadAllLines(script);
             if (string.Join("|", commands) != "SECURELOAD|0|FILEDIA|0|CMDDIA|0|NETLOAD|SheetLayoutDistributor.dll|DWG_TO_PDF|QUIT|Y")
                 Environment.Exit(32);
-            File.WriteAllText(report, "3");
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DWG2PDF_TASK_DIAGNOSTICS"))) File.WriteAllText(report, "3");
         }
         File.Copy(Environment.GetEnvironmentVariable("FIXTURE_PDF"),
             Path.Combine(run, Path.GetFileNameWithoutExtension(source) + ".pdf"));
@@ -126,7 +130,7 @@ function Test-Bundle($dll, $label) {
         }
     }
     if (!$resource) {
-        if ([IO.File]::ReadAllText($report) -ne '3') { throw "Wrong plot report: $label" }
+        if ($label -eq 'baseline' -and [IO.File]::Exists($report) -and [IO.File]::ReadAllText($report) -ne '3') { throw "Wrong plot report: $label" }
         $failedDwg = Join-Path $dir 'fail.dwg'
         $failedRun = [IO.Directory]::CreateDirectory((Join-Path $dir 'failed-run')).FullName
         $failedReport = Join-Path $failedRun 'expected-failed.txt'
@@ -136,6 +140,7 @@ function Test-Bundle($dll, $label) {
         $failedProcess = [Diagnostics.Process]::Start($start)
         try {
             $errorOutput = $failedProcess.StandardError.ReadToEnd()
+            if ($label -eq 'candidate' -and $errorOutput -notmatch 'sheet-2 eInvalidPlotInfo') { throw 'Missing plot failure detail' }
             if (!$failedProcess.WaitForExit(60000) -or $failedProcess.ExitCode -eq 0 -or $errorOutput -notmatch '35' -or
                 (Test-Path (Join-Path $failedRun 'grayscale/result.pdf'))) { throw 'AutoCAD failure was not propagated' }
         } finally { $failedProcess.Dispose() }

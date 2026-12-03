@@ -138,6 +138,13 @@ namespace SheetLayoutDistributor.Core.Services
             string safeMessage = message ?? "<null>";
             string line = $"[{DateTime.Now:HH:mm:ss.fff}] [{level,-5}] {safeMessage}";
 
+            // Separate diagnostics for each DWG. The normal export log stays available.
+            if (level == "WARN" || level == "ERROR")
+            {
+                string file = Environment.GetEnvironmentVariable("DWG2PDF_TASK_DIAGNOSTICS");
+                if (!string.IsNullOrEmpty(file) && !safeMessage.StartsWith("Stack:", StringComparison.Ordinal))
+                    try { lock (_lock) File.AppendAllText(file, line + Environment.NewLine, Encoding.UTF8); } catch { }
+            }
             try { Ed.WriteMessage($"\n{line}"); }
             catch { }
 
