@@ -17,7 +17,8 @@ namespace DWGToBundleTaskAddIn
         private readonly IEdmVault11 _vault;
         private IEdmTaskInstance _instance;
 
-        private string _plugin, _acc, _gs, _outTpl, _errLog, _prefix, _suffix, _statusVar, _transition;
+        private string _plugin, _acc, _gs, _outTpl, _errLog, _prefix, _suffix, _statusVar;
+        private int _transitionId;
         private int _timeoutMin;
         private bool _configureMergeGhostscript;
 
@@ -245,7 +246,7 @@ namespace DWGToBundleTaskAddIn
             _suffix = RepairMojibake(Str(_instance.GetValEx(Cfg.Suffix), Cfg.DefSuffix));
             _errLog = Str(_instance.GetValEx(Cfg.ErrorLog), "");
             _statusVar = Str(_instance.GetValEx(Cfg.StatusVar), Cfg.DefStatusVar);
-            _transition = RepairMojibake(Cfg.TransitionValue(_instance.GetValEx(Cfg.Transition)));
+            _transitionId = Cfg.ReadTransitionId(_instance.GetValEx(Cfg.TransitionId));
             int t; if (!int.TryParse(Str(_instance.GetValEx(Cfg.TimeoutMin), Cfg.DefTimeout.ToString()), out t)) t = Cfg.DefTimeout;
             _timeoutMin = Math.Max(1, Math.Min(28, t));
 
@@ -453,7 +454,7 @@ namespace DWGToBundleTaskAddIn
             _acc = ""; _gs = ""; _errLog = "";
             _outTpl = Cfg.DefOutput; _prefix = Cfg.DefPrefix; _suffix = Cfg.DefSuffix;
             _statusVar = Cfg.DefStatusVar;
-            _transition = Cfg.DefTransition;
+            _transitionId = 0;
             _timeoutMin = Cfg.DefTimeout;
         }
 
@@ -678,27 +679,23 @@ namespace DWGToBundleTaskAddIn
                         }
                         // Сам выполняем переход рабочего процесса над исходником сразу после публикации PDF:
                         // автопереход в потоке по pdf=1 срабатывает раньше создания PDF и ненадёжен.
-                        if (f.Success && !string.IsNullOrWhiteSpace(_transition))
+                        if (f.Success && _transitionId > 0)
                         {
                             try
                             {
                                 CheckedInSource(f);
                                 string info = SourceWorkflowTransition.Perform(_vault, f.SourceFileId, f.SourceFolderId,
-                                    _transition, "DWG->PDF: корректный PDF опубликован");
+                                    _transitionId, "DWG->PDF: корректный PDF опубликован");
                                 Logger.Log(f.SourcePath + ": " + info);
                             }
                             catch (Exception trError)
                             {
                                 f.Success = false;
-                                f.Error = "PDF опубликован. Переход «" + _transition + "» завершился ошибкой. " + Describe(trError);
+                                f.Error = "PDF опубликован. Переход ID " + _transitionId + " завершился ошибкой. " + Describe(trError);
                                 Logger.Log(f.Error, Logger.LogLevel.Error);
                             }
                         }
-                        else if (f.Success && string.IsNullOrWhiteSpace(_transition))
-                        {
-                            Logger.Log(f.SourcePath + ": переход не выполняется — поле «Переход после корректного PDF» в настройках задачи пусто.",
-                                Logger.LogLevel.Warning);
-                        }
+
                     }
                     catch (Exception ex)
                     {

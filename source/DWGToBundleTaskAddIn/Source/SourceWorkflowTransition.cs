@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 using EPDM.Interop.epdm;
 
 namespace DWGToBundleTaskAddIn
@@ -9,11 +8,10 @@ namespace DWGToBundleTaskAddIn
     // подтверждения публикации PDF (заменяет ненадёжный автопереход по переменной pdf).
     internal static class SourceWorkflowTransition
     {
-        internal static string Perform(IEdmVault11 vault, int sourceId, int folderId, string transitionName, string comment)
+        internal static string Perform(IEdmVault11 vault, int sourceId, int folderId, int requestedId, string comment)
         {
-            if (string.IsNullOrWhiteSpace(transitionName))
-                throw new ArgumentException("Имя перехода не задано.", "transitionName");
-            string name = transitionName.Trim();
+            if (requestedId == 0) return "ID перехода не задан.";
+            string name = "ID " + requestedId;
 
             var file = vault.GetObject(EdmObjectType.EdmObject_File, sourceId) as IEdmFile5;
             if (file == null) throw new InvalidOperationException("Исходный DWG/DXF не найден в PDM.");
@@ -21,12 +19,12 @@ namespace DWGToBundleTaskAddIn
 
             IEdmState5 state = file.CurrentState;
             string stateName = state == null ? "" : state.Name ?? "";
-            if (!Cfg.ShouldAttemptTransition(name, stateName))
+            if (!Cfg.ShouldAttemptTransition(requestedId, stateName))
                 return "Переход «" + name + "» пропущен. Текущее состояние: «" + stateName + "».";
 
             List<IEdmTransition5> available = Collect(state);
 
-            IEdmTransition5 transition = Match(available, name);
+            IEdmTransition5 transition = available.Find(t => t.ID == requestedId);
             if (transition == null)
                 throw new InvalidOperationException("Переход «" + name + "» недоступен из состояния «" + stateName + "».");
 
@@ -67,24 +65,6 @@ namespace DWGToBundleTaskAddIn
                 if (t != null) result.Add(t);
             }
             return result;
-        }
-
-        private static IEdmTransition5 Match(List<IEdmTransition5> transitions, string name)
-        {
-            foreach (var t in transitions)
-                if (string.Equals((t.Name ?? "").Trim(), name, StringComparison.OrdinalIgnoreCase)) return t;
-            string norm = Normalize(name);
-            foreach (var t in transitions)
-                if (string.Equals(Normalize(t.Name), norm, StringComparison.OrdinalIgnoreCase)) return t;
-            return null;
-        }
-
-        private static string Normalize(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "";
-            var sb = new StringBuilder(s.Length);
-            foreach (char c in s) if (!char.IsWhiteSpace(c)) sb.Append(char.ToLowerInvariant(c));
-            return sb.ToString();
         }
 
         private static string TargetName(IEdmTransition5 t)

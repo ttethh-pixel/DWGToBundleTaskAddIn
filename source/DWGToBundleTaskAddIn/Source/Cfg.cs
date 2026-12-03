@@ -17,7 +17,7 @@ namespace DWGToBundleTaskAddIn
         public const string ReplaceDupe = "DWG2PDM_ReplaceDupe";
         public const string ErrorLog    = "DWG2PDM_ErrorLogPath";
         public const string StatusVar   = "DWG2PDM_StatusVar";   // имя версии-независимой переменной-признака PDF
-        public const string Transition  = "DWG2PDM_Transition";  // имя перехода, выполняемого после корректного PDF
+        public const string TransitionId = "DWG2PDM_TransitionId";
         public const string LinkRefs    = "DWG2PDM_LinkRefs";    // "1" — связывать PDF с исходным DWG (Связанные файлы)
 
         // Префикс вставляется в шаблон токеном <Prefix>; по умолчанию пуст — имя = имя чертежа.
@@ -46,24 +46,28 @@ namespace DWGToBundleTaskAddIn
         // Имя перехода рабочего процесса, который админ сам выполняет над исходным DWG/DXF
         // СРАЗУ после подтверждения публикации PDF. Это заменяет ненадёжный автопереход в потоке
         // по pdf=1 (поток срабатывает раньше, чем PDF физически создан). Пусто — переход не выполнять.
-        public const string DefTransition = "pdf ок";
-
         public static bool HasLegacyScript(object path, object script)
         {
             return !string.IsNullOrWhiteSpace(Convert.ToString(path)) ||
                 !string.IsNullOrWhiteSpace(Convert.ToString(script));
         }
 
-        public static bool ShouldAttemptTransition(string transition, string state)
+        public static bool ShouldAttemptTransition(int transitionId, string state)
         {
-            if (string.IsNullOrWhiteSpace(transition)) return false;
+            if (transitionId <= 0) return false;
             string current = string.Join(" ", (state ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
             return string.Equals(current, "Для проверки новых PDF из DWG через задачу", StringComparison.OrdinalIgnoreCase);
         }
 
-        public static string TransitionValue(object value)
+        public static int ReadTransitionId(object value)
         {
-            return value == null || value is DBNull ? DefTransition : value.ToString().Trim();
+            string text = Convert.ToString(value).Trim();
+            if (text.Length == 0) return 0;
+            int id;
+            if (!int.TryParse(text, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out id) || id < 1)
+                throw new ArgumentException("ID перехода должен быть целым положительным числом. Очистите поле, чтобы отключить переход.");
+            return id;
         }
     }
 }

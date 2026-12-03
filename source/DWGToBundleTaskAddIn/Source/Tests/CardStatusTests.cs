@@ -29,17 +29,16 @@ internal static class CardStatusTests
         v=new FakeVault{ReturnedValue="1"};
         SourcePdfStatus.MarkAccepted(v,42,7,"pdf");
         Check((string)v.WrittenValue=="1" && v.Verified==2,"accepted value verified");
-        Check(Cfg.TransitionValue("")=="" && Cfg.TransitionValue("  ")=="","empty disables transition");
-        Check(Cfg.TransitionValue(null)==Cfg.DefTransition,"missing setting uses default");
+        Check(Cfg.ReadTransitionId(null)==0 && Cfg.ReadTransitionId("  ")==0 && Cfg.ReadTransitionId(DBNull.Value)==0, "missing ID disables transition");
+        Check(Cfg.ReadTransitionId(" 125 ")==125, "read numeric ID");
+        bool rejected=false;
+        try { Cfg.ReadTransitionId("pdf ок"); } catch (ArgumentException) { rejected=true; }
+        Check(rejected, "transition name cannot substitute for ID");
         Check(!Cfg.HasLegacyScript(null, DBNull.Value) && !Cfg.HasLegacyScript("", " "), "built-in tasks migrate automatically");
         Check(Cfg.HasLegacyScript("custom.bat", "") && Cfg.HasLegacyScript("", "@echo off"), "legacy overrides require confirmation");
-        Check(Cfg.ShouldAttemptTransition("pdf ок", "Для проверки новых PDF из DWG через задачу"), "PDF transition in review state");
-        Check(!Cfg.ShouldAttemptTransition("PDF ОК", "В работе"), "skip PDF transition outside review");
-        Check(!Cfg.ShouldAttemptTransition("pdf ок", null), "skip PDF transition without state");
-        Check(!Cfg.ShouldAttemptTransition("Другой переход", "В работе"), "skip custom transition outside review");
-        Check(!Cfg.ShouldAttemptTransition("PDF OK", "В работе"), "skip Latin OK outside review");
-        Check(Cfg.ShouldAttemptTransition("Другой переход", " Для проверки  новых PDF из DWG через задачу "), "custom transition allowed in review");
-        Check(!Cfg.ShouldAttemptTransition("", "Для проверки новых PDF из DWG через задачу"), "empty transition disabled");
+        Check(Cfg.ShouldAttemptTransition(125, "Для проверки новых PDF из DWG через задачу"), "allowed from review");
+        Check(!Cfg.ShouldAttemptTransition(125, "В работе") && !Cfg.ShouldAttemptTransition(125,null), "skip outside review");
+        Check(!Cfg.ShouldAttemptTransition(0, "Для проверки новых PDF из DWG через задачу"), "no ID skips even in review");
         return count;
     }
 }

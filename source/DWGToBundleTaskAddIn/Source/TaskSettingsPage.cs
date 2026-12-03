@@ -10,7 +10,7 @@ namespace DWGToBundleTaskAddIn
     [ComVisible(true)]
     public class TaskSettingsPage : UserControl
     {
-        private TextBox txtAcc, txtGs, txtOut, txtLog, txtStatusVar, txtTransition, txtContextMenu;
+        private TextBox txtAcc, txtGs, txtOut, txtLog, txtStatusVar, txtTransitionId, txtContextMenu;
         private NumericUpDown numTimeout;
         private CheckBox migrateLegacy;
 
@@ -45,8 +45,8 @@ namespace DWGToBundleTaskAddIn
             txtLog = AddRow(layout, 8, "Папка журнала в архиве (необяз.):", "Например \\\\server\\vault\\Logs\\DWG2PDF");
             txtStatusVar = AddRow(layout, 9, "Переменная‑признак PDF (карточка исходника):",
                 "Имя версии‑независимой переменной в карточке DWG/DXF. Задаёт «1» при корректном PDF и «0», когда корректного PDF нет. По умолчанию: pdf.");
-            txtTransition = AddRow(layout, 10, "Переход после корректного PDF (имя перехода):",
-                "Задача выполняет этот переход над исходным DWG/DXF сразу после подтверждения публикации PDF (заменяет ненадёжный автопереход в потоке по pdf). Пусто — не выполнять. По умолчанию: pdf ок.");
+            txtTransitionId = AddRow(layout, 10, "ID перехода PDM (необяз.):",
+                "Числовой ID перехода из состояния «Для проверки новых PDF из DWG через задачу». Пусто — пропустить переход.");
 
             txtContextMenu = AddRow(layout, 11, "Команда в контекстном меню:", @"Например: Печать\DWG в PDF (AutoCAD)");
             AddCell(layout, 12, "", new Label {
@@ -94,7 +94,7 @@ namespace DWGToBundleTaskAddIn
                 txtOut.Text = Cfg.OutputFolder(Str(tp.GetValEx(Cfg.OutputPath), Cfg.DefOutput));
                 txtLog.Text = Str(tp.GetValEx(Cfg.ErrorLog), "");
                 txtStatusVar.Text = Str(tp.GetValEx(Cfg.StatusVar), Cfg.DefStatusVar);
-                txtTransition.Text = Cfg.TransitionValue(tp.GetValEx(Cfg.Transition));
+                txtTransitionId.Text = Str(tp.GetValEx(Cfg.TransitionId), "");
                 int t;
                 if (int.TryParse(Str(tp.GetValEx(Cfg.TimeoutMin), Cfg.DefTimeout.ToString()), out t))
                     numTimeout.Value = Math.Min(numTimeout.Maximum, Math.Max(numTimeout.Minimum, t));
@@ -109,6 +109,7 @@ namespace DWGToBundleTaskAddIn
                 var tp = poCmd.mpoExtra as IEdmTaskProperties;
                 if (tp == null) return;
                 poCmd.mbCancel = 0;
+                int transitionId = Cfg.ReadTransitionId(txtTransitionId.Text);
                 string menuPath = txtContextMenu.Text.Trim();
                 if (menuPath.Length > 0)
                     foreach (string part in menuPath.Split('\\'))
@@ -126,7 +127,7 @@ namespace DWGToBundleTaskAddIn
                 tp.SetValEx(Cfg.TimeoutMin, (int)numTimeout.Value);
                 tp.SetValEx(Cfg.ErrorLog, txtLog.Text.Trim());
                 tp.SetValEx(Cfg.StatusVar, string.IsNullOrWhiteSpace(txtStatusVar.Text) ? Cfg.DefStatusVar : txtStatusVar.Text.Trim());
-                tp.SetValEx(Cfg.Transition, txtTransition.Text.Trim());
+                tp.SetValEx(Cfg.TransitionId, transitionId == 0 ? "" : transitionId.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 DwgBundleAddIn.SetTaskMenu(tp, menuPath);
                 tp.SetValEx(Cfg.ContextMenuPath, menuPath);
             }
