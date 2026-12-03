@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using EPDM.Interop.epdm;
+using System.Windows.Forms;
 
 namespace DWGToBundleTaskAddIn
 {
@@ -52,8 +53,7 @@ namespace DWGToBundleTaskAddIn
                         OnTaskSetupButton(ref poCmd);
                         break;
                     case EdmCmdType.EdmCmd_TaskDetails:
-                        // Своё окно деталей не показываем — достаточно стандартных сообщений
-                        // задачи (SetStatus/SetProgress в BundleTaskExecutor).
+                        ShowExecutionDetails(ref poCmd);
                         break;
                 }
             }
@@ -64,6 +64,23 @@ namespace DWGToBundleTaskAddIn
                 Logger.Log("OnCmd COM: " + n + " | " + d, Logger.LogLevel.Error);
             }
             catch (Exception ex) { Logger.Log("OnCmd: " + ex, Logger.LogLevel.Error); }
+        }
+
+        private static void ShowExecutionDetails(ref EdmCmd command)
+        {
+            var instance = command.mpoExtra as IEdmTaskInstance;
+            if (instance == null) return;
+            string saved = instance.GetValEx(BundleTaskExecutor.ExecutionDetailsKey) as string;
+            if (string.IsNullOrEmpty(saved)) return;
+            var page = new UserControl { Name = "Результат", Width = 480, Height = 300 };
+            page.Controls.Add(new TextBox {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical, Text = saved.Replace("\r\n", "\n").Replace("\n", Environment.NewLine)
+            });
+            page.CreateControl();
+            command.mlParentWnd = page.Handle.ToInt32();
+            command.mbsComment = page.Name;
+            command.mpoExtra = page;
         }
 
         private void OnTaskSetup(ref EdmCmd poCmd)

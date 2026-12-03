@@ -36,6 +36,24 @@ namespace DWGToBundleTaskAddIn
             public string Error;
         }
 
+        internal const string ExecutionDetailsKey = "DWG2PDM_ExecutionDetails";
+        private static readonly string ExecutionVersion =
+            ((System.Reflection.AssemblyFileVersionAttribute)Attribute.GetCustomAttribute(
+                typeof(BundleTaskExecutor).Assembly, typeof(System.Reflection.AssemblyFileVersionAttribute))).Version;
+
+        private void SaveExecutionDetails(string text)
+        {
+            try { _instance.SetValEx(ExecutionDetailsKey, text); }
+            catch (Exception ex) { Logger.Log("Не удалось сохранить подробности запуска: " + ex.Message, Logger.LogLevel.Warning); }
+        }
+
+        private void Finish(EdmTaskStatus status, int code, string message)
+        {
+            string text = message.TrimEnd() + Environment.NewLine + ExecutionVersion;
+            SaveExecutionDetails(text);
+            _instance.SetStatus(status, code, text, Type.Missing);
+        }
+
         public void OnTaskRun(ref EdmCmd poCmd, ref EdmCmdData[] ppoData)
         {
             _instance = poCmd.mpoExtra as IEdmTaskInstance;
@@ -44,6 +62,7 @@ namespace DWGToBundleTaskAddIn
             string stage = "Чтение настроек задачи";
             try
             {
+                SaveExecutionDetails(ExecutionVersion);
                 ReadSettings();
                 stage = "Подготовка AutoCAD и Ghostscript";
                 PrepareEngine();
@@ -55,7 +74,7 @@ namespace DWGToBundleTaskAddIn
                 var files = Collect(ppoData);
                 if (files.Count == 0)
                 {
-                    _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneOK, 0, "Нет файлов DWG или DXF для обработки.", Type.Missing);
+                    Finish(EdmTaskStatus.EdmTaskStat_DoneOK, 0, "Нет файлов DWG или DXF для обработки.");
                     return;
                 }
                 PlanOutputs(files);
@@ -73,13 +92,13 @@ namespace DWGToBundleTaskAddIn
                 stage = "Запись результата задачи в PDM";
                 int ok = 0; foreach (var f in files) if (f.Success) ok++;
                 if (ok == files.Count)
-                    _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneOK, 0, string.Format("Создано PDF: {0}.", ok), Type.Missing);
+                    Finish(EdmTaskStatus.EdmTaskStat_DoneOK, 0, string.Format("Создано PDF: {0}.", ok));
                 else
                 {
                     var sb = new StringBuilder();
                     foreach (var f in files) if (!f.Success) sb.Append(Path.GetFileName(f.SourcePath)).Append(": ").Append(f.Error).Append('\n');
-                    _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneFailed, 0,
-                        string.Format("Обработано успешно: {0} из {1}.\n{2}", ok, files.Count, sb), Type.Missing);
+                    Finish(EdmTaskStatus.EdmTaskStat_DoneFailed, 0,
+                        string.Format("Обработано успешно: {0} из {1}.\n{2}", ok, files.Count, sb));
                 }
                 WriteErrorLog(files);
             }
@@ -87,7 +106,7 @@ namespace DWGToBundleTaskAddIn
             {
                 string detail = stage + ". " + Describe(ex);
                 Logger.Log(detail, Logger.LogLevel.Error);
-                _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneFailed, ex.HResult, detail, Type.Missing);
+                Finish(EdmTaskStatus.EdmTaskStat_DoneFailed, ex.HResult, detail);
             }
             finally { TryDeleteDir(temp); }
         }
@@ -224,7 +243,7 @@ namespace DWGToBundleTaskAddIn
         {
             var st = _instance.GetStatus();
             if (st == EdmTaskStatus.EdmTaskStat_CancelPending)
-            { _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneCancelled, 0, null, Type.Missing); return true; }
+            { Finish(EdmTaskStatus.EdmTaskStat_DoneCancelled, 0, "Задача отменена."); return true; }
             if (st == EdmTaskStatus.EdmTaskStat_SuspensionPending)
             {
                 _instance.SetStatus(EdmTaskStatus.EdmTaskStat_Suspended, 0, null, Type.Missing);
