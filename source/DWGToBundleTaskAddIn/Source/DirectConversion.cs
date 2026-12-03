@@ -52,7 +52,9 @@ namespace DWGToBundleTaskAddIn
             Run(plot, elapsed, timeoutMs);
             File.Delete(script);
             if (!File.Exists(color))
-                throw new InvalidDataException("AutoCAD не создал цветной PDF. Проверьте export_log.txt.");
+                throw new InvalidDataException("AutoCAD не создал цветной PDF. Журнал экспорта на компьютере задачи: " +
+                    Path.Combine(Path.GetDirectoryName(plugin), "logs", "export_log.txt") +
+                    ". Вывод accoreconsole.exe: " + Logger.LogPath);
             if (!File.Exists(pageReport))
                 throw new InvalidDataException("AutoCAD не создал отчёт о числе листов.");
 

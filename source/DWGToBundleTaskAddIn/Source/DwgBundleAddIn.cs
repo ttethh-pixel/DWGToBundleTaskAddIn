@@ -70,11 +70,13 @@ namespace DWGToBundleTaskAddIn
         {
             var tp = poCmd.mpoExtra as IEdmTaskProperties;
             if (tp == null) return;
-            // Как в рабочем аналоге DWGtoPDFConverterPDM: SupportsInitForm(1)+SupportsInitExec(2)+
-            // SupportsDetails(4)+SupportsChangeState(16)=23. БЕЗ SupportsScheduling(8) — он добавляет
-            // «Планирование по времени», который здесь не нужен. Пункт «Команда меню» задачи задаётся
-            // триггером задачи в ConisioAdmin, а не кодом.
             tp.TaskFlags = 23;
+            tp.SetMenuCmds(new[] { new EdmTaskMenuCmd {
+                mlCmdID = MenuCmdId,
+                mbsMenuString = "Конвертировать DWG в PDF (AutoCAD)",
+                mlEdmMenuFlags = (int)(EdmMenuFlags.EdmMenu_OnlyFiles | EdmMenuFlags.EdmMenu_MustHaveSelection),
+                mbsStatusBarHelp = "Запустить задачу конвертации DWG/DXF в PDF"
+            } });
             _page = new TaskSettingsPage();
             _page.CreateControl();
             _page.LoadData(ref poCmd);
