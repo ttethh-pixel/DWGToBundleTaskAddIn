@@ -40,55 +40,68 @@ namespace DWGToBundleTaskAddIn
             _instance = poCmd.mpoExtra as IEdmTaskInstance;
             var temp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                                     "DWGToBundleTaskAddIn", "run-" + Guid.NewGuid().ToString("N"));
+            string stage = "Чтение настроек задачи";
             try
             {
                 ReadSettings();
+                stage = "Подготовка AutoCAD и Ghostscript";
                 PrepareEngine();
                 Directory.CreateDirectory(temp);
                 Logger.Log(string.Format("TaskRun start. acc={0} | gs={1} | tpl={2} | timeout={3}m",
                     _acc, _gs, _outTpl, _timeoutMin));
 
+                stage = "Подготовка списка чертежей";
                 var files = Collect(ppoData);
                 if (files.Count == 0)
                 {
-                    _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneOK, 0, "Net DWG/DXF faylov dlya obrabotki.", Type.Missing);
+                    _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneOK, 0, "Нет файлов DWG или DXF для обработки.", Type.Missing);
                     return;
                 }
                 PlanOutputs(files);
-                _instance.SetProgressRange(files.Count, 0, "Start...");
+                _instance.SetProgressRange(files.Count, 0, "Подготовка файлов");
                 int done = 0;
                 foreach (var f in files)
                 {
+                    stage = "Обработка " + Path.GetFileName(f.SourcePath);
                     if (CheckCancelOrSuspend()) return;
-                    _instance.SetProgressPos(done, "Konvertaciya " + Path.GetFileName(f.SourcePath));
+                    _instance.SetProgressPos(done, Path.GetFileName(f.SourcePath) + " в PDF");
                     ProcessOne(poCmd, f, temp);
                     done++;
                 }
 
+                stage = "Запись результата задачи в PDM";
                 int ok = 0; foreach (var f in files) if (f.Success) ok++;
                 if (ok == files.Count)
-                    _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneOK, 0, string.Format("Gotovo: {0} fail(ov) -> PDF.", ok), Type.Missing);
+                    _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneOK, 0, string.Format("Создано PDF: {0}.", ok), Type.Missing);
                 else
                 {
                     var sb = new StringBuilder();
                     foreach (var f in files) if (!f.Success) sb.Append(Path.GetFileName(f.SourcePath)).Append(": ").Append(f.Error).Append('\n');
                     _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneFailed, 0,
-                        string.Format("Uspešno {0} iz {1}:\n{2}", ok, files.Count, sb), Type.Missing);
+                        string.Format("Обработано успешно: {0} из {1}.\n{2}", ok, files.Count, sb), Type.Missing);
                 }
                 WriteErrorLog(files);
             }
-            catch (COMException ex)
-            {
-                string n, d; _vault.GetErrorString(ex.ErrorCode, out n, out d);
-                try { _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneFailed, ex.ErrorCode, d, Type.Missing); } catch { }
-                Logger.Log("TaskRun COM: " + n + " | " + d, Logger.LogLevel.Error);
-            }
             catch (Exception ex)
             {
-                try { _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneFailed, 0, ex.Message, Type.Missing); } catch { }
-                Logger.Log("TaskRun: " + ex, Logger.LogLevel.Error);
+                string detail = stage + ". " + Describe(ex);
+                Logger.Log(detail, Logger.LogLevel.Error);
+                _instance.SetStatus(EdmTaskStatus.EdmTaskStat_DoneFailed, ex.HResult, detail, Type.Missing);
             }
             finally { TryDeleteDir(temp); }
+        }
+
+        private string Describe(Exception error)
+        {
+            var details = new List<string>();
+            for (; error != null; error = error.InnerException)
+            {
+                string message = error.Message;
+                var com = error as COMException;
+                if (com != null) message += " " + SourcePdfStatus.PdmError(_vault, com.ErrorCode);
+                if (!details.Exists(previous => previous.Contains(message))) details.Add(message);
+            }
+            return string.Join(" ", details.ToArray());
         }
 
         private List<FileItem> Collect(EdmCmdData[] data)
@@ -103,7 +116,7 @@ namespace DWGToBundleTaskAddIn
                 var ext = Path.GetExtension(path);
                 bool okExt = false;
                 foreach (var a in Accepted) if (string.Equals(a, ext, StringComparison.OrdinalIgnoreCase)) { okExt = true; break; }
-                if (!okExt) { Logger.Log("Propusk (ne DWG/DXF): " + path, Logger.LogLevel.Info); continue; }
+                if (!okExt) { Logger.Log("Пропущен файл другого формата: " + path, Logger.LogLevel.Info); continue; }
                 list.Add(new FileItem { SourceFileId = d.mlObjectID1, SourceFolderId = d.mlObjectID2, SourcePath = path });
             }
             return list;
@@ -167,7 +180,7 @@ namespace DWGToBundleTaskAddIn
                         throw new IOException("Папка результата совпадает с папкой исходного чертежа: " + f.OutputPath);
                     outputs.Add(new KeyValuePair<string, int>(f.OutputPath, f.SourceFileId));
                 }
-                catch (Exception ex) { f.Error = ex.Message; }
+                catch (Exception ex) { f.Error = "Определение версии чертежа и пути PDF. " + Describe(ex); }
             }
             var conflicts = PdfOwnership.ConflictingPaths(outputs);
             foreach (var f in files)
@@ -255,7 +268,7 @@ namespace DWGToBundleTaskAddIn
             catch (Exception ex)
             {
                 f.Success = false;
-                f.Error = "PDF не допущен к загрузке: " + ex.Message;
+                f.Error = "Подготовка PDF. " + Describe(ex);
                 Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
                 try
                 {
@@ -265,7 +278,7 @@ namespace DWGToBundleTaskAddIn
                 }
                 catch (Exception cardError)
                 {
-                    f.Error += " НЕ УДАЛОСЬ записать " + _statusVar + "=0: " + cardError.Message;
+                    f.Error += " НЕ УДАЛОСЬ записать " + _statusVar + "=0: " + Describe(cardError);
                     Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
                 }
             }
@@ -367,9 +380,9 @@ namespace DWGToBundleTaskAddIn
                 var sb = new StringBuilder();
                 sb.AppendLine("DWG->PDF bundle. " + DateTime.Now);
                 foreach (var f in files)
-                    sb.AppendLine(string.Format("{0}\t{1}\t{2}", f.Success ? "OK" : "FAIL", f.SourcePath, f.Success ? f.OutputPath : f.Error));
+                    sb.AppendLine(string.Format("{0}\t{1}\t{2}", f.Success ? "Готово" : "Ошибка", f.SourcePath, f.Success ? f.OutputPath : f.Error));
                 var folder = _vault.GetFolderFromPath(_errLog);
-                if (folder == null) { Logger.Log("Papka zhurnala ne v arhive: " + _errLog, Logger.LogLevel.Warning); return; }
+                if (folder == null) { Logger.Log("Папка журнала отсутствует в хранилище: " + _errLog, Logger.LogLevel.Warning); return; }
                 string local = Path.Combine(Path.GetTempPath(), "DWG2PDM_" + Guid.NewGuid().ToString("N") + ".txt");
                 File.WriteAllText(local, sb.ToString());
                 var ba = _vault.CreateUtility(EdmUtility.EdmUtil_BatchAdd) as IEdmBatchAdd;
@@ -464,7 +477,7 @@ namespace DWGToBundleTaskAddIn
                 var ext = Path.GetExtension(file.Name);
                 bool okExt = false;
                 foreach (var a in Accepted) if (string.Equals(a, ext, StringComparison.OrdinalIgnoreCase)) { okExt = true; break; }
-                if (!okExt) { Logger.Log("Propusk (ne DWG/DXF): " + file.Name, Logger.LogLevel.Info); continue; }
+                if (!okExt) { Logger.Log("Пропущен файл другого формата: " + file.Name, Logger.LogLevel.Info); continue; }
                 IEdmPos5 pos = file.GetFirstFolderPosition();
                 var fld = file.GetNextFolder(pos) as IEdmFolder5;
                 if (fld == null) continue;
@@ -546,9 +559,9 @@ namespace DWGToBundleTaskAddIn
                 var refs = new[] { new EdmSelItem { mlDocID = sourceFileId, mlProjID = sourceFolderId } };
                 addRefs.AddReferencesID(pdfId, ref refs);
                 if (!addRefs.CreateTree((int)EdmCreateReferenceFlags.Ecrf_Nothing))
-                    throw new COMException("EdmAddCustomRefs.CreateTree вернул false.");
+                    throw new COMException("PDM не смог подготовить список файлов для создания связи PDF с чертежом.");
                 if (!addRefs.CreateReferences())
-                    throw new COMException("EdmAddCustomRefs.CreateReferences вернул false.");
+                    throw new COMException("PDM отклонил создание связи PDF с исходным чертежом.");
 
                 // Фиксируем изменённую структуру ссылок обратной регистрацией PDF-родителя.
                 pdf.UnlockFile(0, "DWG->PDF: связь «Связанные файлы» (PDF -> исходный DWG)", 0, null);
@@ -622,6 +635,7 @@ namespace DWGToBundleTaskAddIn
 
         private void ProcessOne(EdmCmd command, FileItem f, string temp)
         {
+            string stage = "Блокировка исходника и пути PDF";
             try
             {
                 if (f.Error != null) return;
@@ -629,9 +643,11 @@ namespace DWGToBundleTaskAddIn
                     Path.GetFileNameWithoutExtension(f.SourcePath) + ".pdf");
                 using (ConversionLease.Acquire(colorPath, f.OutputPath))
                 {
+                    stage = "Получение версии " + f.SourceVersion + " из PDM";
                     GetSourceVersion(command, f, temp);
                     ConvertOne(f, temp);
                     if (!f.Success) return;
+                    stage = "Проверка версии исходника перед публикацией";
                     CheckedInSource(f);
                     try
                     {
@@ -643,7 +659,7 @@ namespace DWGToBundleTaskAddIn
                         catch (Exception linkError)
                         {
                             f.Success = false;
-                            f.Error = "PDF опубликован, но связь с исходником не создана: " + linkError.Message;
+                            f.Error = "PDF опубликован, но связь с исходником не создана: " + Describe(linkError);
                             Logger.Log(f.Error, Logger.LogLevel.Error);
                             return;
                         }
@@ -657,7 +673,7 @@ namespace DWGToBundleTaskAddIn
                         catch (Exception cardError)
                         {
                             f.Success = false;
-                            f.Error = "PDF опубликован, но НЕ УДАЛОСЬ записать " + _statusVar + "=1: " + cardError.Message;
+                            f.Error = "PDF опубликован, но НЕ УДАЛОСЬ записать " + _statusVar + "=1: " + Describe(cardError);
                             Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
                         }
                         // Сам выполняем переход рабочего процесса над исходником сразу после публикации PDF:
@@ -674,7 +690,7 @@ namespace DWGToBundleTaskAddIn
                             catch (Exception trError)
                             {
                                 f.Success = false;
-                                f.Error = "PDF опубликован, переход не выполнен: " + trError.Message;
+                                f.Error = "PDF опубликован. Переход «" + _transition + "» завершился ошибкой. " + Describe(trError);
                                 Logger.Log(f.Error, Logger.LogLevel.Error);
                             }
                         }
@@ -687,7 +703,7 @@ namespace DWGToBundleTaskAddIn
                     catch (Exception ex)
                     {
                         f.Success = false;
-                        f.Error = "PDF проверен, но сохранение не подтверждено: " + ex.Message;
+                        f.Error = "Сохранение PDF в " + f.OutputPath + ". " + Describe(ex);
                         Logger.Log("Publish " + f.OutputPath + ": " + ex, Logger.LogLevel.Error);
                     }
                 }
@@ -701,7 +717,7 @@ namespace DWGToBundleTaskAddIn
             catch (Exception ex)
             {
                 f.Success = false;
-                f.Error = ex.Message;
+                f.Error = stage + ". " + Describe(ex);
                 Logger.Log("Process " + f.SourcePath + ": " + ex, Logger.LogLevel.Error);
             }
         }

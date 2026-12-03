@@ -88,7 +88,7 @@ namespace DWGToBundleTaskAddIn
                     string[] first = RenderPages(original, "a", root, gs, box, timer, budget);
                     string[] second = RenderPages(archived, "b", root, gs, box, timer, budget);
                     if (first.Length == 0 || first.Length != second.Length)
-                        throw new InvalidDataException("В архивном PDF изменилось число страниц.");
+                        throw new InvalidDataException("Страниц в созданном PDF: " + first.Length + ", в архивном: " + second.Length + ".");
                     for (int i = 0; i < first.Length; i++)
                         if (first[i] != second[i]) throw new InvalidDataException("Отличается архивная страница " + (i + 1) + ".");
                 }
@@ -127,8 +127,12 @@ namespace DWGToBundleTaskAddIn
         internal static void RequirePageCount(int pages, string report)
         {
             int expected;
-            if (!File.Exists(report) || !int.TryParse(File.ReadAllText(report), out expected) || expected < 1 || pages != expected)
-                throw new InvalidDataException("Число страниц готового PDF не подтверждено списком листов текущего запуска.");
+            if (!File.Exists(report)) throw new InvalidDataException("Отсутствует отчёт AutoCAD о числе листов.");
+            string value = File.ReadAllText(report).Trim();
+            if (!int.TryParse(value, out expected) || expected < 1)
+                throw new InvalidDataException("AutoCAD записал некорректное число листов: «" + value + "».");
+            if (pages != expected)
+                throw new InvalidDataException("Выбрано листов AutoCAD: " + expected + ", страниц в PDF: " + pages + ".");
         }
 
         // Fail closed: no pages, an unreadable report, or any white page rejects the whole PDF.

@@ -46,8 +46,8 @@ namespace EPDM.Interop.epdm
     enum EdmObjectType { EdmObject_File } enum EdmUtility { EdmUtil_BatchUpdate }
     [Flags] enum EdmVariableFlags { EdmVar_VerFreeUpdateAll=4, EdmVar_VerFreeUpdateLatest=8 }
     [Flags] enum EdmBatchFlags { EdmBatch_AllConfigs=1 }
-    class EdmBatchError2 { }
-    interface IEdmVault11 { object GetObject(EdmObjectType type,int id); object CreateUtility(EdmUtility type); }
+    struct EdmBatchError2 { public int mlErrorCode; }
+    interface IEdmVault11 { void GetErrorString(int code,out string name,out string description); object GetObject(EdmObjectType type,int id); object CreateUtility(EdmUtility type); }
     interface IEdmVariableMgr5 { Variable GetVariable(string name); }
     class Variable { public int ID=9; public int Flags=8; }
     interface IEdmFile5 { bool IsLocked {get;} IEdmStrLst5 GetConfigurations(ref object version); object GetEnumeratorVariable(); }
@@ -59,6 +59,7 @@ namespace EPDM.Interop.epdm
     {
         public bool MissingFile,MissingVar,Locked,Committed,Closed,ThrowOnCommit; public bool ReadFound=true;
         public int Flags=8,CommitErrors,WrittenFile,WrittenVar,WrittenFlags,Verified; public object WrittenValue,ReturnedValue=0;
+        public void GetErrorString(int code,out string name,out string description) {name="";description="Отказ в доступе";}
         public object GetObject(EdmObjectType type,int id) {if(id!=42) throw new Exception("wrong source"); return MissingFile?null:this;}
         public object CreateUtility(EdmUtility type) {return this;}
         public Variable GetVariable(string name) {if(name!="pdf") throw new Exception("wrong variable"); return MissingVar?null:new Variable{Flags=Flags};}

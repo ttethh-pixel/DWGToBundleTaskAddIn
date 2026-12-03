@@ -112,12 +112,12 @@ namespace DWGToBundleTaskAddIn
         // IEdmBatchAdd.CommitAdd возвращает ЧИСЛО добавленных объектов (1 = успех),
         // а не код ошибки. Ошибкой является только отрицательный результат либо
         // ненулевой mhResult у конкретного элемента.
-        private static void CheckResults(int result, EdmFileInfo[] files)
+        private void CheckResults(int result, EdmFileInfo[] files)
         {
-            if (result < 0) throw new IOException("Ошибка CommitAdd: " + result);
+            if (result < 0) throw new IOException("Регистрация в архиве. " + SourcePdfStatus.PdmError(_vault, result));
             if (files != null)
                 foreach (var file in files)
-                    if (file.mhResult != 0) throw new IOException("Ошибка CommitAdd для ID=" + file.mlFileID + ": " + file.mhResult);
+                    if (file.mhResult != 0) throw new IOException("Регистрация файла ID=" + file.mlFileID + ". " + SourcePdfStatus.PdmError(_vault, file.mhResult));
         }
 
         private IEdmFile5 Get(ArchivePdf pdf)

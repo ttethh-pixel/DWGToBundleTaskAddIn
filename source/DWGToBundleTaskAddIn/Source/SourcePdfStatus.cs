@@ -11,6 +11,20 @@ namespace DWGToBundleTaskAddIn
     // Поток в PDM настроен именно на этот признак.
     internal static class SourcePdfStatus
     {
+        internal static string PdmError(IEdmVault11 vault, int code)
+        {
+            string detail = "Код PDM 0x" + code.ToString("X8");
+            try
+            {
+                string name, description;
+                vault.GetErrorString(code, out name, out description);
+                if (!string.IsNullOrWhiteSpace(description)) detail += " — " + description;
+                if (!string.IsNullOrWhiteSpace(name)) detail += " (" + name + ")";
+            }
+            catch (Exception) { } // Сохраняем исходный код при недоступности хранилища.
+            return detail;
+        }
+
         internal static void MarkRejected(IEdmVault11 vault, int sourceId, int folderId, string varName)
         {
             Set(vault, sourceId, folderId, Normalize(varName), "0");
@@ -47,8 +61,13 @@ namespace DWGToBundleTaskAddIn
             EdmBatchError2[] errors;
             int count = update.CommitUpdate(out errors, null);
             if (count != 0 || (errors != null && errors.Length != 0))
-                throw new InvalidOperationException("PDM отклонил запись " + label + "; ошибок BatchUpdate: " + count +
-                    ". Проверьте карточку и права изменения переменных без версии в папке и состоянии.");
+            {
+                var reasons = new System.Collections.Generic.List<string>();
+                if (errors != null) foreach (var error in errors)
+                    reasons.Add(PdmError(vault, error.mlErrorCode));
+                throw new InvalidOperationException("PDM отклонил запись " + label + " в карточку. " +
+                    (reasons.Count > 0 ? string.Join("; ", reasons.ToArray()) : "Число ошибок: " + count + ". PDM не передал описание."));
+            }
 
             // Read back from PDM after committing; SetVar can otherwise silently do nothing.
             object version = 0;

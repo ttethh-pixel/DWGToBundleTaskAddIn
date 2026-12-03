@@ -97,16 +97,15 @@ namespace DWGToBundleTaskAddIn
 
         internal static string ExportReason(string path, string console)
         {
-            var errors = new System.Collections.Generic.Queue<string>();
-            var warnings = new System.Collections.Generic.Queue<string>();
+            var errors = new System.Collections.Generic.List<string>();
+            var warnings = new System.Collections.Generic.List<string>();
             try
             {
                 if (File.Exists(path)) foreach (string line in File.ReadLines(path))
                 {
                     bool error = line.Contains("[ERROR]");
                     var list = error ? errors : warnings;
-                    list.Enqueue(line.Length > 220 ? line.Substring(0, 220) : line);
-                    if (list.Count > 2) list.Dequeue();
+                    if (!list.Contains(line)) list.Add(line);
                 }
             }
             catch (IOException) { }
@@ -115,7 +114,7 @@ namespace DWGToBundleTaskAddIn
             if (reasons.Count > 0) return " " + string.Join(" | ", reasons.ToArray());
             console = (console ?? "").Trim();
             if (console.Length > 500) console = console.Substring(console.Length - 500);
-            return console.Length == 0 ? " AutoCAD не передал подробностей." : " Вывод консоли: " + console;
+            return console.Length == 0 ? " Процесс не передал текст ошибки." : " Вывод консоли: " + console;
         }
 
         private static string Run(ProcessStartInfo info, Stopwatch elapsed, int timeoutMs)
@@ -135,15 +134,20 @@ namespace DWGToBundleTaskAddIn
                 if (!process.WaitForExit(Remaining(elapsed, timeoutMs)))
                 {
                     StopProcessTree(process);
-                    throw new TimeoutException("Истёк таймаут " + name);
+                    throw new TimeoutException("Истекло время выполнения " + name + " (" + elapsed.Elapsed.ToString(@"hh\:mm\:ss") + "). " + Tail(log));
                 }
                 if (!Task.WaitAll(new Task[] { stdout.Task, stderr.Task }, Remaining(elapsed, timeoutMs)))
-                    throw new TimeoutException("Истёк таймаут чтения вывода " + name);
+                    throw new TimeoutException("Истекло время чтения вывода " + name + ". " + Tail(log));
                 Logger.Log(name + ": код " + process.ExitCode + Environment.NewLine + log);
                 if (process.ExitCode != 0)
                     throw new InvalidDataException(name + ": код завершения " + process.ExitCode + "." + ExportReason(null, log.ToString()));
                 return log.ToString();
             }
+        }
+
+        private static string Tail(StringBuilder log)
+        {
+            lock (log) return ExportReason(null, log.ToString());
         }
 
         private static void Capture(DataReceivedEventArgs e, TaskCompletionSource<bool> completed, StringBuilder log)

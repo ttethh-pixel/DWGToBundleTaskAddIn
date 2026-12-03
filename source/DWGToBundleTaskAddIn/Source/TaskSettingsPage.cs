@@ -16,7 +16,7 @@ namespace DWGToBundleTaskAddIn
 
         public TaskSettingsPage()
         {
-            Name = "DWG -> PDF (bundle)";
+            Name = "Печать DWG в PDF";
             Font = System.Drawing.SystemFonts.MessageBoxFont;
             Size = new System.Drawing.Size(520, 470);
 
@@ -46,7 +46,7 @@ namespace DWGToBundleTaskAddIn
             txtStatusVar = AddRow(layout, 9, "Переменная‑признак PDF (карточка исходника):",
                 "Имя версии‑независимой переменной в карточке DWG/DXF. Задаёт «1» при корректном PDF и «0», когда корректного PDF нет. По умолчанию: pdf.");
             txtTransition = AddRow(layout, 10, "Переход после корректного PDF (имя перехода):",
-                "Админ сам выполняет этот переход над исходным DWG/DXF сразу после подтверждения публикации PDF (заменяет ненадёжный автопереход в потоке по pdf). Пусто — не выполнять. По умолчанию: pdf ок.");
+                "Задача выполняет этот переход над исходным DWG/DXF сразу после подтверждения публикации PDF (заменяет ненадёжный автопереход в потоке по pdf). Пусто — не выполнять. По умолчанию: pdf ок.");
 
             var hint = new Label
             {
