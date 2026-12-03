@@ -598,6 +598,28 @@ namespace DWGToBundleTaskAddIn
 
         // Conversion, validation and archive publication share one lease. A rejected
         // PDF never reaches PDM; an archive error never counts as a successful task.
+        private void RecordConversion(FileItem f)
+        {
+            const string note = "Выполнена конвертация в PDF";
+            try
+            {
+                var versions = (IEdmEnumeratorVersion5)_vault.GetObject(EdmObjectType.EdmObject_File, f.SourceFileId);
+                var version = versions.GetVersion(f.SourceVersion);
+                string previous = version.Comment ?? "";
+                foreach (string line in previous.Split('\n'))
+                    if (line.Trim() == note) return;
+                var history = (IEdmHistoryUpdate)_vault.CreateUtility(EdmUtility.EdmUtil_HistoryUpdate);
+                history.UpdateVersionComment(f.SourceFileId, f.SourceVersion,
+                    previous.Length == 0 ? note : previous + Environment.NewLine + note);
+                history.CommitUpdates();
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(f.SourcePath + ", версия " + f.SourceVersion +
+                    ": не удалось записать комментарий о конвертации в PDF. " + ex.Message, Logger.LogLevel.Warning);
+            }
+        }
+
         private void ProcessOne(EdmCmd command, FileItem f, string temp)
         {
             try
@@ -630,6 +652,7 @@ namespace DWGToBundleTaskAddIn
                         {
                             CheckedInSource(f);
                             SourcePdfStatus.MarkAccepted(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
+                            RecordConversion(f);
                         }
                         catch (Exception cardError)
                         {
