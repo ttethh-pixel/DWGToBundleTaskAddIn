@@ -16,7 +16,9 @@ class PlotFixture {
     static void Main(string[] args) {
         string source = args[Array.IndexOf(args, "/i") + 1];
         string run = Environment.GetEnvironmentVariable("DWG2PDF_RUN_DIR") ?? Path.GetDirectoryName(source);
-        if (Environment.CurrentDirectory != Path.GetDirectoryName(source)) Environment.Exit(31);
+        string project = Environment.GetEnvironmentVariable("DWG2PDF_PROJECT_DIR");
+        if (Environment.CurrentDirectory != (project ?? Path.GetDirectoryName(source))) Environment.Exit(31);
+        if (project != null && (Path.GetDirectoryName(source) == project || File.ReadAllText(source) != "archive")) Environment.Exit(33);
         if (Path.GetFileNameWithoutExtension(source).StartsWith("fail")) {
             string diag = Environment.GetEnvironmentVariable("DWG2PDF_TASK_DIAGNOSTICS");
             if (!string.IsNullOrEmpty(diag)) File.WriteAllText(diag, "[ERROR] sheet-2 eInvalidPlotInfo");
@@ -49,9 +51,16 @@ class FixtureRunner {
         var assembly = Assembly.LoadFrom(args[0]);
         var converter = assembly.GetType("DWGToBundleTaskAddIn.DirectConversion", true);
         var method = converter.GetMethod("ConvertDrawing", BindingFlags.Static | BindingFlags.NonPublic);
+        object last = true;
+        string input = args[3];
+        if (method.GetParameters()[8].ParameterType == typeof(string)) {
+            last = System.IO.Path.GetDirectoryName(input);
+            input = System.IO.Path.Combine(System.IO.Directory.CreateDirectory(System.IO.Path.Combine(args[4], "snapshot")).FullName, System.IO.Path.GetFileName(input));
+            System.IO.File.WriteAllText(input, "archive");
+        }
         method.Invoke(null, new object[] {
-            args[1], args[2], "SheetLayoutDistributor.dll", args[3], args[4], args[5],
-            Stopwatch.StartNew(), 55000, true
+            args[1], args[2], "SheetLayoutDistributor.dll", input, args[4], args[5],
+            Stopwatch.StartNew(), 55000, last
         });
     }
 }

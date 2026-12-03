@@ -19,12 +19,19 @@ namespace SheetLayoutDistributor.Commands
         [CommandMethod("DWG_TO_PDF")]
         public void DwgToPdf()
         {
+            var ctx = new CommandContext();
+            ctx.InitLogger("export_log.txt");
+            try { ProjectReferences.Resolve(ctx, Environment.GetEnvironmentVariable("DWG2PDF_PROJECT_DIR")); }
+            catch (System.Exception ex)
+            {
+                ctx.LogError("Подготовка внешних ссылок: " + ex.Message);
+                throw;
+            }
+
             // 1. Раскладка листов (детекция + вьюпорты + настройки печати).
             var sheets = new LayoutOrchestrator().CreateSheets();
 
             // 2. Экспорт всех листов в PDF (PC3+CTB уже заданы → монохром, 1:1).
-            var ctx = new CommandContext();
-            ctx.InitLogger("export_log.txt");
             var exporter = new PdfExportService();
             if (sheets.Count == 0) sheets = exporter.GetSheets(ctx);
             string outPdf = ResolveOutputPath(ctx);

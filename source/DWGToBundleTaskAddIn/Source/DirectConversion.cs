@@ -25,7 +25,7 @@ namespace DWGToBundleTaskAddIn
         }
 
         internal static string ConvertDrawing(string autoCad, string ghostscript, string plugin, string drawing,
-            string runDir, string pageReport, Stopwatch elapsed, int timeoutMs, bool configureMergeGhostscript)
+            string runDir, string pageReport, Stopwatch elapsed, int timeoutMs, string projectDirectory)
         {
             drawing = Path.GetFullPath(drawing);
             string name = Path.GetFileNameWithoutExtension(drawing);
@@ -34,7 +34,7 @@ namespace DWGToBundleTaskAddIn
             string script = Path.Combine(runDir, name + ".run.tmp.scr");
             if (File.Exists(color) || File.Exists(mono) || File.Exists(script) || File.Exists(pageReport))
                 throw new IOException("Во временной папке уже есть файлы конвертации: " + runDir);
-            string workDir = Path.GetDirectoryName(drawing);
+            string workDir = Path.GetFullPath(projectDirectory);
 
             // Keep the command order and OEM script encoding of the 1.0.3.0 bundle.
             Encoding encoding = Encoding.GetEncoding((int)GetOEMCP(), EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
@@ -43,6 +43,7 @@ namespace DWGToBundleTaskAddIn
             File.WriteAllBytes(script, encoding.GetBytes(commands));
 
             var plot = ProcessInfo(autoCad, "/i " + Quote(drawing) + " /s " + Quote(script) + " /l en-US", workDir);
+            plot.EnvironmentVariables["DWG2PDF_PROJECT_DIR"] = workDir;
             plot.EnvironmentVariables["SLD_HEADLESS"] = "1";
             plot.EnvironmentVariables["DWG2PDF_RUN_DIR"] = runDir;
             plot.EnvironmentVariables["DWG2PDF_PAGE_REPORT"] = pageReport;

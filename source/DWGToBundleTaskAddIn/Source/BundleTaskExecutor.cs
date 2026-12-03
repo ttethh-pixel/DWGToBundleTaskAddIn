@@ -20,7 +20,6 @@ namespace DWGToBundleTaskAddIn
         private string _plugin, _acc, _gs, _outTpl, _errLog, _prefix, _suffix, _statusVar;
         private int _transitionId;
         private int _timeoutMin;
-        private bool _configureMergeGhostscript;
 
         public BundleTaskExecutor(IEdmVault5 vault) { _vault = vault as IEdmVault11; }
 
@@ -31,6 +30,7 @@ namespace DWGToBundleTaskAddIn
             public string SourcePath;
             public string OutputPath;     // итоговый путь в архиве (.pdf)
             public int SourceVersion;
+            public string SnapshotPath;
             public string TempPdf;        // локальный временный PDF для AddFileFromPath
             public bool Success;
             public string Error;
@@ -216,27 +216,16 @@ namespace DWGToBundleTaskAddIn
         {
             var file = CheckedInSource(f);
             object version = f.SourceVersion;
-            object directory = temp + Path.DirectorySeparatorChar;
-            string snapshot = Guid.NewGuid().ToString("N") + Path.GetExtension(f.SourcePath);
-            file.GetFileCopy(command.mlParentWnd, ref version, ref directory, (int)EdmGetFlag.EdmGet_Simple, snapshot);
-            string snapshotPath = Path.Combine(temp, snapshot);
-            string expected;
-            try { expected = PdfPublication.Hash(snapshotPath); }
-            finally { File.SetAttributes(snapshotPath, FileAttributes.Normal); File.Delete(snapshotPath); }
             string local = file.GetLocalPath(f.SourceFolderId);
-            if (!File.Exists(local) || PdfPublication.Hash(local) != expected)
-            {
-                if (File.Exists(local) && (File.GetAttributes(local) & FileAttributes.ReadOnly) == 0)
-                    throw new IOException("Рабочая копия отличается от архивной и доступна для записи: " + local);
-                CheckedInSource(f);
-                object folder = f.SourceFolderId;
-                version = f.SourceVersion;
-                file.GetFileCopy(command.mlParentWnd, ref version, ref folder, (int)EdmGetFlag.EdmGet_Simple, "");
-                if (PdfPublication.Hash(local) != expected)
-                    throw new IOException("Локальная копия не совпадает с архивной версией " + f.SourceVersion);
-            }
+            string name = Path.GetFileName(local);
+            string dir = Directory.CreateDirectory(Path.Combine(temp, Guid.NewGuid().ToString("N"))).FullName;
+            object destination = dir + Path.DirectorySeparatorChar;
+            file.GetFileCopy(command.mlParentWnd, ref version, ref destination, (int)EdmGetFlag.EdmGet_Simple, name);
+            f.SnapshotPath = Path.Combine(dir, name);
+            if (!File.Exists(f.SnapshotPath))
+                throw new IOException("PDM не выдал временную копию версии " + f.SourceVersion + ": " + name);
+            File.SetAttributes(f.SnapshotPath, File.GetAttributes(f.SnapshotPath) & ~FileAttributes.ReadOnly);
             f.SourcePath = local;
-            CheckedInSource(f);
         }
 
         private bool CheckCancelOrSuspend()
@@ -274,8 +263,6 @@ namespace DWGToBundleTaskAddIn
         private void PrepareEngine()
         {
             _acc = DirectConversion.ResolveAutoCad(_acc);
-            _configureMergeGhostscript = !string.IsNullOrWhiteSpace(_gs) ||
-                !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DWG2PDF_GS"));
             _gs = PdfValidator.ResolveGhostscript(_gs);
             _plugin = EngineExtractor.EnsureEngine();
         }
@@ -311,7 +298,7 @@ namespace DWGToBundleTaskAddIn
             int timeoutMs = _timeoutMin * 60000;
             string perFile = Directory.CreateDirectory(Path.Combine(temp, Guid.NewGuid().ToString("N"))).FullName;
             string report = Path.Combine(perFile, "expected-pages.txt");
-            string mono = DirectConversion.ConvertDrawing(_acc, _gs, _plugin, f.SourcePath, perFile, report, elapsed, timeoutMs, _configureMergeGhostscript);
+            string mono = DirectConversion.ConvertDrawing(_acc, _gs, _plugin, f.SnapshotPath, perFile, report, elapsed, timeoutMs, Path.GetDirectoryName(f.SourcePath));
 
             int pages = PdfValidator.Validate(mono, _gs, perFile, DirectConversion.Remaining(elapsed, timeoutMs));
             if (File.Exists(report)) PdfValidator.RequirePageCount(pages, report);
