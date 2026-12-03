@@ -43,8 +43,8 @@ namespace DWGToBundleTaskAddIn
             AddCell(layout, 6, "Таймаут, мин (<= 28):", numTimeout);
             AddCell(layout, 7, "", new Label { Text = "Существующий PDF обновляется новой версией без удаления из PDM.", Dock = DockStyle.Fill, AutoSize = true });
             txtLog = AddRow(layout, 8, "Папка журнала в архиве (необяз.):", "Например \\\\server\\vault\\Logs\\DWG2PDF");
-            txtStatusVar = AddRow(layout, 9, "Переменная‑признак PDF (карточка исходника):",
-                "Имя версии‑независимой переменной в карточке DWG/DXF. Задаёт «1» при корректном PDF и «0», когда корректного PDF нет. По умолчанию: pdf.");
+            txtStatusVar = AddRow(layout, 9, "Переменная статуса PDF (необяз.):",
+                "Имя версии‑независимой переменной в карточке DWG/DXF. Задаёт «1» при корректном PDF и «0», когда корректного PDF нет. Пусто — не записывать и не проверять признак.");
             txtTransitionId = AddRow(layout, 10, "ID перехода PDM (необяз.):",
                 "Числовой ID перехода из состояния «Для проверки новых PDF из DWG через задачу». Пусто — пропустить переход.");
 
@@ -93,7 +93,7 @@ namespace DWGToBundleTaskAddIn
                 txtGs.Text  = Str(tp.GetValEx(Cfg.Ghostscript), "");
                 txtOut.Text = Cfg.OutputFolder(Str(tp.GetValEx(Cfg.OutputPath), Cfg.DefOutput));
                 txtLog.Text = Str(tp.GetValEx(Cfg.ErrorLog), "");
-                txtStatusVar.Text = Str(tp.GetValEx(Cfg.StatusVar), Cfg.DefStatusVar);
+                txtStatusVar.Text = Cfg.StatusVariable(tp.GetValEx(Cfg.StatusVar));
                 txtTransitionId.Text = Str(tp.GetValEx(Cfg.TransitionId), "");
                 int t;
                 if (int.TryParse(Str(tp.GetValEx(Cfg.TimeoutMin), Cfg.DefTimeout.ToString()), out t))
@@ -126,7 +126,7 @@ namespace DWGToBundleTaskAddIn
                 tp.SetValEx(Cfg.OutputPath, string.IsNullOrWhiteSpace(txtOut.Text) ? Cfg.DefOutput : txtOut.Text.Trim());
                 tp.SetValEx(Cfg.TimeoutMin, (int)numTimeout.Value);
                 tp.SetValEx(Cfg.ErrorLog, txtLog.Text.Trim());
-                tp.SetValEx(Cfg.StatusVar, string.IsNullOrWhiteSpace(txtStatusVar.Text) ? Cfg.DefStatusVar : txtStatusVar.Text.Trim());
+                tp.SetValEx(Cfg.StatusVar, Cfg.StatusVariable(txtStatusVar.Text));
                 tp.SetValEx(Cfg.TransitionId, transitionId == 0 ? "" : transitionId.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 DwgBundleAddIn.SetTaskMenu(tp, menuPath);
                 tp.SetValEx(Cfg.ContextMenuPath, menuPath);

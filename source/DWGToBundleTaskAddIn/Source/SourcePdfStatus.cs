@@ -27,21 +27,18 @@ namespace DWGToBundleTaskAddIn
 
         internal static void MarkRejected(IEdmVault11 vault, int sourceId, int folderId, string varName)
         {
-            Set(vault, sourceId, folderId, Normalize(varName), "0");
+            Set(vault, sourceId, folderId, varName, "0");
         }
 
         internal static void MarkAccepted(IEdmVault11 vault, int sourceId, int folderId, string varName)
         {
-            Set(vault, sourceId, folderId, Normalize(varName), "1");
-        }
-
-        private static string Normalize(string varName)
-        {
-            return string.IsNullOrWhiteSpace(varName) ? Cfg.DefStatusVar : varName.Trim();
+            Set(vault, sourceId, folderId, varName, "1");
         }
 
         private static void Set(IEdmVault11 vault, int sourceId, int folderId, string varName, string expected)
         {
+            varName = Cfg.StatusVariable(varName);
+            if (varName.Length == 0) return;
             string label = varName + "=" + expected;
             var file = vault.GetObject(EdmObjectType.EdmObject_File, sourceId) as IEdmFile5;
             if (file == null) throw new InvalidOperationException("Исходный DWG/DXF не найден в PDM.");

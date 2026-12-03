@@ -14,6 +14,14 @@ internal static class CardStatusTests
     }
     public static int Run()
     {
+        foreach (object setting in new object[] { null, DBNull.Value, "", "  " })
+        {
+            string name = Cfg.StatusVariable(setting);
+            Check(name == "", "empty status setting stays disabled");
+            SourcePdfStatus.MarkAccepted(null,42,7,name);
+            SourcePdfStatus.MarkRejected(null,42,7,name);
+        }
+        Check(Cfg.StatusVariable(" pdf ")=="pdf","existing configured status retained");
         var v=new FakeVault(); SourcePdfStatus.MarkRejected(v,42,7,"pdf");
         Check(v.WrittenFile==42 && v.WrittenVar==9 && (string)v.WrittenValue=="0","writes 0 on original ID");
         Check(v.WrittenFlags==(int)EdmBatchFlags.EdmBatch_AllConfigs,"all configurations");

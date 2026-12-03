@@ -245,7 +245,7 @@ namespace DWGToBundleTaskAddIn
             _prefix = RepairMojibake(Str(_instance.GetValEx(Cfg.Prefix), Cfg.DefPrefix));
             _suffix = RepairMojibake(Str(_instance.GetValEx(Cfg.Suffix), Cfg.DefSuffix));
             _errLog = Str(_instance.GetValEx(Cfg.ErrorLog), "");
-            _statusVar = Str(_instance.GetValEx(Cfg.StatusVar), Cfg.DefStatusVar);
+            _statusVar = Cfg.StatusVariable(_instance.GetValEx(Cfg.StatusVar));
             _transitionId = Cfg.ReadTransitionId(_instance.GetValEx(Cfg.TransitionId));
             int t; if (!int.TryParse(Str(_instance.GetValEx(Cfg.TimeoutMin), Cfg.DefTimeout.ToString()), out t)) t = Cfg.DefTimeout;
             _timeoutMin = Math.Max(1, Math.Min(28, t));
@@ -271,6 +271,7 @@ namespace DWGToBundleTaskAddIn
                 f.Success = false;
                 f.Error = "Подготовка PDF. " + Describe(ex);
                 Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
+                if (_statusVar.Length == 0) return;
                 try
                 {
                     CheckedInSource(f);
@@ -453,7 +454,7 @@ namespace DWGToBundleTaskAddIn
         {
             _acc = ""; _gs = ""; _errLog = "";
             _outTpl = Cfg.DefOutput; _prefix = Cfg.DefPrefix; _suffix = Cfg.DefSuffix;
-            _statusVar = Cfg.DefStatusVar;
+            _statusVar = "";
             _transitionId = 0;
             _timeoutMin = Cfg.DefTimeout;
         }
@@ -664,19 +665,21 @@ namespace DWGToBundleTaskAddIn
                             Logger.Log(f.Error, Logger.LogLevel.Error);
                             return;
                         }
-                        // Корректный PDF опубликован -> помечаем карточку исходника переменной-признаком = 1.
-                        try
+                        if (_statusVar.Length > 0)
                         {
-                            CheckedInSource(f);
-                            SourcePdfStatus.MarkAccepted(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
-                            RecordConversion(f);
+                            try
+                            {
+                                CheckedInSource(f);
+                                SourcePdfStatus.MarkAccepted(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
+                            }
+                            catch (Exception cardError)
+                            {
+                                f.Success = false;
+                                f.Error = "PDF опубликован, но НЕ УДАЛОСЬ записать " + _statusVar + "=1: " + Describe(cardError);
+                                Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
+                            }
                         }
-                        catch (Exception cardError)
-                        {
-                            f.Success = false;
-                            f.Error = "PDF опубликован, но НЕ УДАЛОСЬ записать " + _statusVar + "=1: " + Describe(cardError);
-                            Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
-                        }
+                        if (f.Success) RecordConversion(f);
                         // Сам выполняем переход рабочего процесса над исходником сразу после публикации PDF:
                         // автопереход в потоке по pdf=1 срабатывает раньше создания PDF и ненадёжен.
                         if (f.Success && _transitionId > 0)

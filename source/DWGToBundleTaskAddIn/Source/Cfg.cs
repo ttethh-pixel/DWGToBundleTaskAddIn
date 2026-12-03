@@ -42,7 +42,7 @@ namespace DWGToBundleTaskAddIn
         }
         public const int    DefTimeout  = 25;
         // Переменная-признак в карточке исходника: "1" = корректный PDF опубликован, "0" = корректного PDF нет.
-        public const string DefStatusVar = "pdf";
+        public static string StatusVariable(object value) { return Convert.ToString(value).Trim(); }
         // Имя перехода рабочего процесса, который админ сам выполняет над исходным DWG/DXF
         // СРАЗУ после подтверждения публикации PDF. Это заменяет ненадёжный автопереход в потоке
         // по pdf=1 (поток срабатывает раньше, чем PDF физически создан). Пусто — переход не выполнять.
