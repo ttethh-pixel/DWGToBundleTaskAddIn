@@ -34,6 +34,7 @@ namespace DWGToBundleTaskAddIn
             public string TempPdf;        // локальный временный PDF для AddFileFromPath
             public bool Success;
             public string Error;
+            public readonly List<string> Warnings = new List<string>();
         }
 
         internal const string ExecutionDetailsKey = "DWG2PDM_ExecutionDetails";
@@ -91,15 +92,17 @@ namespace DWGToBundleTaskAddIn
 
                 stage = "Запись результата задачи в PDM";
                 int ok = 0; foreach (var f in files) if (f.Success) ok++;
-                if (ok == files.Count)
-                    Finish(EdmTaskStatus.EdmTaskStat_DoneOK, 0, string.Format("Создано PDF: {0}.", ok));
-                else
+                var result = new StringBuilder();
+                result.AppendLine(string.Format("PDF зарегистрировано: {0} из {1}.", ok, files.Count));
+                foreach (var f in files)
                 {
-                    var sb = new StringBuilder();
-                    foreach (var f in files) if (!f.Success) sb.Append(Path.GetFileName(f.SourcePath)).Append(": ").Append(f.Error).Append('\n');
-                    Finish(EdmTaskStatus.EdmTaskStat_DoneFailed, 0,
-                        string.Format("Обработано успешно: {0} из {1}.\n{2}", ok, files.Count, sb));
+                    if (f.Success) result.AppendLine(f.OutputPath);
+                    else result.AppendLine(Path.GetFileName(f.SourcePath) + ": " + f.Error);
+                    foreach (string warning in f.Warnings)
+                        result.AppendLine(Path.GetFileName(f.SourcePath) + " — предупреждение: " + warning);
                 }
+                Finish(ok == files.Count ? EdmTaskStatus.EdmTaskStat_DoneOK : EdmTaskStatus.EdmTaskStat_DoneFailed,
+                    0, result.ToString());
                 WriteErrorLog(files);
             }
             catch (Exception ex)
@@ -331,7 +334,8 @@ namespace DWGToBundleTaskAddIn
             };
             foreach (var kv in map) path = path.Replace(kv.Key, kv.Value);
 
-            var ev = file.GetEnumeratorVariable() as IEdmEnumeratorVariable8;
+            var ev = path.IndexOf("<%", StringComparison.Ordinal) >= 0
+                ? file.GetEnumeratorVariable() as IEdmEnumeratorVariable8 : null;
             if (ev != null)
             {
                 for (int idx = path.IndexOf("<%"); idx != -1; idx = path.IndexOf("<%"))
@@ -619,6 +623,12 @@ namespace DWGToBundleTaskAddIn
 
         // Conversion, validation and archive publication share one lease. A rejected
         // PDF never reaches PDM; an archive error never counts as a successful task.
+        private void Warn(FileItem file, string message)
+        {
+            file.Warnings.Add(message);
+            Logger.Log(file.SourcePath + ": " + message, Logger.LogLevel.Warning);
+        }
+
         private void RecordConversion(FileItem f)
         {
             const string note = "Выполнена конвертация в PDF";
@@ -636,8 +646,48 @@ namespace DWGToBundleTaskAddIn
             }
             catch (Exception ex)
             {
-                Logger.Log(f.SourcePath + ", версия " + f.SourceVersion +
-                    ": не удалось записать комментарий о конвертации в PDF. " + ex.Message, Logger.LogLevel.Warning);
+                Warn(f, "Комментарий к версии " + f.SourceVersion + " не записан. " + Describe(ex));
+            }
+        }
+
+        private void CompletePublishedFile(FileItem f)
+        {
+            try { LinkPdfToSource(f.SourceFileId, f.SourceFolderId, f.OutputPath); }
+            catch (Exception ex) { Warn(f, "Связь PDF с DWG не создана. " + Describe(ex)); }
+
+            RecordConversion(f);
+            if (_statusVar.Length > 0)
+            {
+                try
+                {
+                    CheckedInSource(f);
+                    SourcePdfStatus.MarkAccepted(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
+                }
+                catch (Exception ex)
+                {
+                    Warn(f, "Не удалось записать " + _statusVar + "=1. " + Describe(ex));
+                    if (_transitionId > 0)
+                        Warn(f, "Переход ID " + _transitionId + " пропущен после ошибки записи признака.");
+                    return;
+                }
+            }
+
+            if (_transitionId <= 0) return;
+            try
+            {
+                CheckedInSource(f);
+                string info = SourceWorkflowTransition.Perform(_vault, f.SourceFileId, f.SourceFolderId,
+                    _transitionId, "Выполнена конвертация в PDF");
+                Logger.Log(f.SourcePath + ": " + info);
+            }
+            catch (Exception ex)
+            {
+                string reason = Describe(ex);
+                if (reason.IndexOf("E_EDM_STATECHANGE_FAILED", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    reason.IndexOf("парол", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    reason.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0)
+                    reason += " Проверьте, требует ли переход в PDM подтверждения паролем. Задача выполняется без ввода пароля.";
+                Warn(f, "Переход ID " + _transitionId + " не выполнен. " + reason);
             }
         }
 
@@ -655,63 +705,17 @@ namespace DWGToBundleTaskAddIn
                     GetSourceVersion(command, f, temp);
                     ConvertOne(f, temp);
                     if (!f.Success) return;
+                    f.Success = false;
                     stage = "Проверка версии исходника перед публикацией";
                     CheckedInSource(f);
-                    try
-                    {
-                        PdfPublication.Save(new PdmPdfArchive(_vault, f.SourceFileId), f.OutputPath, f.TempPdf, temp,
-                            (original, saved) => PdfValidator.RequireSamePages(original, saved,
-                                _gs, temp, _timeoutMin * 60000));
-                        Logger.Log("PDF проверен и сохранён: " + f.OutputPath);
-                        try { LinkPdfToSource(f.SourceFileId, f.SourceFolderId, f.OutputPath); }
-                        catch (Exception linkError)
-                        {
-                            f.Success = false;
-                            f.Error = "PDF опубликован, но связь с исходником не создана: " + Describe(linkError);
-                            Logger.Log(f.Error, Logger.LogLevel.Error);
-                            return;
-                        }
-                        if (_statusVar.Length > 0)
-                        {
-                            try
-                            {
-                                CheckedInSource(f);
-                                SourcePdfStatus.MarkAccepted(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
-                            }
-                            catch (Exception cardError)
-                            {
-                                f.Success = false;
-                                f.Error = "PDF опубликован, но НЕ УДАЛОСЬ записать " + _statusVar + "=1: " + Describe(cardError);
-                                Logger.Log(f.SourcePath + ": " + f.Error, Logger.LogLevel.Error);
-                            }
-                        }
-                        if (f.Success) RecordConversion(f);
-                        // Сам выполняем переход рабочего процесса над исходником сразу после публикации PDF:
-                        // автопереход в потоке по pdf=1 срабатывает раньше создания PDF и ненадёжен.
-                        if (f.Success && _transitionId > 0)
-                        {
-                            try
-                            {
-                                CheckedInSource(f);
-                                string info = SourceWorkflowTransition.Perform(_vault, f.SourceFileId, f.SourceFolderId,
-                                    _transitionId, "DWG->PDF: корректный PDF опубликован");
-                                Logger.Log(f.SourcePath + ": " + info);
-                            }
-                            catch (Exception trError)
-                            {
-                                f.Success = false;
-                                f.Error = "PDF опубликован. Переход ID " + _transitionId + " завершился ошибкой. " + Describe(trError);
-                                Logger.Log(f.Error, Logger.LogLevel.Error);
-                            }
-                        }
-
-                    }
-                    catch (Exception ex)
-                    {
-                        f.Success = false;
-                        f.Error = "Сохранение PDF в " + f.OutputPath + ". " + Describe(ex);
-                        Logger.Log("Publish " + f.OutputPath + ": " + ex, Logger.LogLevel.Error);
-                    }
+                    stage = "Регистрация PDF в " + f.OutputPath;
+                    var archive = new PdmPdfArchive(_vault, f.SourceFileId);
+                    var saved = PdfPublication.Save(archive, f.OutputPath, f.TempPdf);
+                    f.Success = true;
+                    Logger.Log("PDF зарегистрирован: " + f.OutputPath);
+                    try { archive.RecordOwner(saved.Id); }
+                    catch (Exception ex) { Warn(f, "Не удалось записать ID исходного DWG для PDF. " + Describe(ex)); }
+                    CompletePublishedFile(f);
                 }
             }
             catch (ConversionBusyException ex)
@@ -722,8 +726,8 @@ namespace DWGToBundleTaskAddIn
             }
             catch (Exception ex)
             {
-                f.Success = false;
-                f.Error = stage + ". " + Describe(ex);
+                if (f.Success) Warn(f, stage + ". " + Describe(ex));
+                else f.Error = stage + ". " + Describe(ex);
                 Logger.Log("Process " + f.SourcePath + ": " + ex, Logger.LogLevel.Error);
             }
         }

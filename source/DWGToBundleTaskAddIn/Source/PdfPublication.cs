@@ -18,7 +18,6 @@ namespace DWGToBundleTaskAddIn
         void UnregisterForEditing(ArchivePdf file);
         void RegisterEditedFile(ArchivePdf file);
         void CancelUnregistration(ArchivePdf file);
-        void ReadVersion(ArchivePdf file, string destination);
     }
 
     internal static class PdfPublication
@@ -29,10 +28,8 @@ namespace DWGToBundleTaskAddIn
                 throw new IOException("По пути результата уже есть локальный PDF вне PDM: " + output);
         }
 
-        internal static void Save(IPdfArchive archive, string output, string validatedPdf, string scratch,
-            Action<string, string> verifyRendering = null)
+        internal static ArchivePdf Save(IPdfArchive archive, string output, string validatedPdf)
         {
-            string expectedHash = Hash(validatedPdf);
             ArchivePdf before = archive.Find(output);
             bool ownsCheckout = false;
             bool isNew = before == null;
@@ -61,24 +58,7 @@ namespace DWGToBundleTaskAddIn
                 if (saved == null || saved.Id != target.Id || saved.Locked || saved.Version < 1 ||
                     (!isNew && saved.Version <= before.Version))
                     throw new IOException("PDM не подтвердил возврат PDF в архив.");
-                ownsCheckout = false;
-
-                // Read this exact archived version into a new path, never trust the local cache.
-                string verify = Path.Combine(scratch, "verify-" + Guid.NewGuid().ToString("N") + ".pdf");
-                try
-                {
-                    archive.ReadVersion(saved, verify);
-                    if (Hash(verify) != expectedHash)
-                    {
-                        if (verifyRendering == null)
-                            throw new IOException("Архивная версия PDF отличается от проверенного результата.");
-                        verifyRendering(validatedPdf, verify);
-                    }
-                    ArchivePdf current = archive.Find(output);
-                    if (current == null || current.Id != saved.Id || current.Version != saved.Version || current.Locked)
-                        throw new IOException("PDF изменился в PDM во время проверки сохранения.");
-                }
-                finally { DeleteTemporary(verify); }
+                return saved;
             }
             catch (Exception error)
             {

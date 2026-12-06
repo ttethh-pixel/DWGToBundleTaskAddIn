@@ -13,7 +13,7 @@ namespace DWGToBundleTaskAddIn
 
         private const string Owners = "DWGToBundleTaskAddIn.PdfOwners";
 
-        private void RecordOwner(int pdfId)
+        internal void RecordOwner(int pdfId)
         {
             var dictionary = _vault.GetDictionary(Owners, true);
             string owner = _sourceId.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -105,7 +105,6 @@ namespace DWGToBundleTaskAddIn
                 foreach (var item in added)
                     if (item.mlFileID == result.Id && item.mlFolderID == parent.ID) found = true;
             if (!found) throw new IOException("CommitAdd не подтвердил ожидаемый PDF: " + output);
-            RecordOwner(result.Id);
             return result;
         }
 
@@ -143,11 +142,5 @@ namespace DWGToBundleTaskAddIn
         // Зарегистрировать новую версию того же ID: IEdmFile5.UnlockFile.
         public void RegisterEditedFile(ArchivePdf pdf) { Get(pdf).UnlockFile(0, "DWG->PDF: проверенный PDF", 0, null); }
         public void CancelUnregistration(ArchivePdf pdf) { Get(pdf).UndoLockFile(0, true); }
-        public void ReadVersion(ArchivePdf pdf, string destination)
-        {
-            object version = pdf.Version;
-            object directory = Path.GetDirectoryName(destination) + Path.DirectorySeparatorChar;
-            Get(pdf).GetFileCopy(0, ref version, ref directory, (int)EdmGetFlag.EdmGet_Simple, Path.GetFileName(destination));
-        }
     }
 }

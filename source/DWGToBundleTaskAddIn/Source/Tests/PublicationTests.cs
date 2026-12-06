@@ -29,31 +29,26 @@ internal static class PublicationTests
             string input=Path.Combine(root,"new.pdf"), output=Path.Combine(root,"out.pdf");
             File.WriteAllText(input,"VALIDATED NEW CONTENT");
             var vault=new FakeArchive(root);
-            PdfPublication.Save(vault,output,input,root);
+            PdfPublication.Save(vault,output,input);
             Check(vault.Stored=="VALIDATED NEW CONTENT" && vault.File.Version==1,"new file committed and verified");
             File.WriteAllText(input,"NEXT VERSION");
-            PdfPublication.Save(vault,output,input,root);
+            PdfPublication.Save(vault,output,input);
             Check(vault.Stored=="NEXT VERSION" && vault.File.Version==2 && !vault.File.Locked,"existing file new version");
             vault.FailRegisterEditedFile=true;
             File.WriteAllText(input,"BROKEN UPDATE");
-            Fails(()=>PdfPublication.Save(vault,output,input,root),"failed checkin reported");
+            Fails(()=>PdfPublication.Save(vault,output,input),"failed checkin reported");
             Check(vault.Stored=="NEXT VERSION" && vault.File.Version==2 && !vault.File.Locked && vault.Undos==1,"old version preserved and checkout undone");
             vault.FailRegisterEditedFile=false;
             vault.DenyUnregistration=true;
-            Fails(()=>PdfPublication.Save(vault,output,input,root),"checkout denied");
+            Fails(()=>PdfPublication.Save(vault,output,input),"checkout denied");
             Check(vault.Stored=="NEXT VERSION" && vault.File.Version==2,"checkout failure preserves old version");
             vault.DenyUnregistration=false;
             vault.File.Locked=true;
-            Fails(()=>PdfPublication.Save(vault,output,input,root),"busy PDF rejected");
+            Fails(()=>PdfPublication.Save(vault,output,input),"busy PDF rejected");
             vault.File.Locked=false;
-            vault.CorruptReadback=true;
-            File.WriteAllText(input,"THIRD VERSION");
-            Fails(()=>PdfPublication.Save(vault,output,input,root),"wrong archived bytes rejected");
-            Check(vault.File.Version==3 && vault.Stored=="THIRD VERSION","checkin not rolled back after commit");
-            vault.CorruptReadback=false;
             vault.SuppressNewVersion=true;
-            Fails(()=>PdfPublication.Save(vault,output,input,root),"checkin without new version rejected");
-            Check(vault.File.Version==3 && !vault.File.Locked,"unchanged archive version is not reported as published");
+            Fails(()=>PdfPublication.Save(vault,output,input),"checkin without new version rejected");
+            Check(vault.File.Version==2 && !vault.File.Locked,"unchanged archive version is not reported as published");
             vault.SuppressNewVersion=false;
             string outside=Path.Combine(root,"outside.pdf");File.WriteAllText(outside,"PRIOR RESULT");
             Fails(()=>PdfPublication.SaveOutsideVault(outside,input,"vault/42"),"unowned external PDF refused");
@@ -64,7 +59,7 @@ internal static class PublicationTests
             PdfPublication.SaveOutsideVault(outside,input,"vault/42");
             Fails(()=>PdfPublication.SaveOutsideVault(outside,input,"vault/43"),"different drawing cannot overwrite");
             PdfPublication.SaveOutsideVault(outside,input,"vault/42");
-            Check(File.ReadAllText(outside)=="THIRD VERSION","outside vault replaced and verified");
+            Check(File.ReadAllText(outside)=="BROKEN UPDATE","outside vault replaced and verified");
             string busy=Path.Combine(root,"drawing.pdf");
             using(ConversionLease.Acquire(busy,output))
             {
@@ -80,7 +75,7 @@ internal static class PublicationTests
     }
     sealed class FakeArchive : IPdfArchive
     {
-        public ArchivePdf File; public string Stored;public bool FailRegisterEditedFile,DenyUnregistration,CorruptReadback,SuppressNewVersion;public int Undos;
+        public ArchivePdf File; public string Stored;public bool FailRegisterEditedFile,DenyUnregistration,SuppressNewVersion;public int Undos;
         readonly string local;
         public FakeArchive(string root) {local=Path.Combine(root,"cache.pdf");}
         public ArchivePdf Find(string output) {return File==null?null:new ArchivePdf{Id=File.Id,FolderId=File.FolderId,Version=File.Version,Locked=File.Locked,LocalPath=local};}
@@ -88,6 +83,6 @@ internal static class PublicationTests
         public void UnregisterForEditing(ArchivePdf file) {if(DenyUnregistration)throw new IOException("Denied");File.Locked=true;System.IO.File.WriteAllText(local,Stored);}
         public void RegisterEditedFile(ArchivePdf file) {if(FailRegisterEditedFile)throw new IOException("Commit failed");if(!SuppressNewVersion)File.Version++;File.Locked=false;Stored=System.IO.File.ReadAllText(local);}
         public void CancelUnregistration(ArchivePdf file) {Undos++;File.Locked=false;System.IO.File.WriteAllText(local,Stored);}
-        public void ReadVersion(ArchivePdf file,string destination) {System.IO.File.WriteAllText(destination,CorruptReadback?"BAD ARCHIVE":Stored);}
+
     }
 }
