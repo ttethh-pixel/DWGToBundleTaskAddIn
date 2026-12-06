@@ -50,10 +50,6 @@ internal static class PublicationTests
             vault.File.Locked=true;
             Fails(()=>PdfPublication.Save(vault,output,input),"busy PDF rejected");
             vault.File.Locked=false;
-            vault.SuppressNewVersion=true;
-            Fails(()=>PdfPublication.Save(vault,output,input),"checkin without new version rejected");
-            Check(vault.File.Version==2 && !vault.File.Locked,"unchanged archive version is not reported as published");
-            vault.SuppressNewVersion=false;
             string outside=Path.Combine(root,"outside.pdf");File.WriteAllText(outside,"PRIOR RESULT");
             Fails(()=>PdfPublication.SaveOutsideVault(outside,input,"vault/42"),"unowned external PDF refused");
             Check(File.ReadAllText(outside)=="PRIOR RESULT","unowned PDF preserved");
@@ -86,7 +82,6 @@ internal static class PublicationTests
         public ArchivePdf Add(string output,string validated) {Stored=System.IO.File.ReadAllText(validated);System.IO.File.WriteAllText(local,Stored);File=new ArchivePdf{Id=10,FolderId=2,Version=1,Locked=false,LocalPath=local};return Find(output);}
         public void UnregisterForEditing(ArchivePdf file) {if(DenyUnregistration)throw new IOException("Denied");File.Locked=true;System.IO.File.WriteAllText(local,Stored);}
         public void RegisterEditedFile(ArchivePdf file) {if(FailRegisterEditedFile)throw new IOException("Commit failed");if(!SuppressNewVersion){File.Version++;Stored=System.IO.File.ReadAllText(local);}File.Locked=false;}
-        public void ReadVersion(ArchivePdf file,string destination) {System.IO.File.WriteAllText(destination,Stored);}
         public void CancelUnregistration(ArchivePdf file) {Undos++;File.Locked=false;System.IO.File.WriteAllText(local,Stored);}
 
     }

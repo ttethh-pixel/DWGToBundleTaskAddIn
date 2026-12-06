@@ -140,13 +140,7 @@ namespace DWGToBundleTaskAddIn
             file.LockFile(pdf.FolderId, 0);
         }
         // Зарегистрировать новую версию того же ID: IEdmFile5.UnlockFile.
-        public void RegisterEditedFile(ArchivePdf pdf) { Get(pdf).UnlockFile(0, "DWG->PDF: проверенный PDF", (int)EdmUnlockFlag.EdmUnlock_ForceUnlock, null); }
+        public void RegisterEditedFile(ArchivePdf pdf) { Get(pdf).UnlockFile(0, "DWG->PDF: проверенный PDF", 0, null); }
         public void CancelUnregistration(ArchivePdf pdf) { Get(pdf).UndoLockFile(0, true); }
-        public void ReadVersion(ArchivePdf pdf, string destination)
-        {
-            object version = pdf.Version;
-            object directory = Path.GetDirectoryName(destination) + Path.DirectorySeparatorChar;
-            Get(pdf).GetFileCopy(0, ref version, ref directory, (int)EdmGetFlag.EdmGet_Simple, Path.GetFileName(destination));
-        }
     }
 }
