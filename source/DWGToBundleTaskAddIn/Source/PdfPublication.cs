@@ -18,6 +18,7 @@ namespace DWGToBundleTaskAddIn
         void UnregisterForEditing(ArchivePdf file);
         void RegisterEditedFile(ArchivePdf file);
         void CancelUnregistration(ArchivePdf file);
+        void ReadVersion(ArchivePdf file, string destination);
     }
 
     internal static class PdfPublication
@@ -56,8 +57,22 @@ namespace DWGToBundleTaskAddIn
 
                 ArchivePdf saved = archive.Find(output);
                 if (saved == null || saved.Id != target.Id || saved.Locked || saved.Version < 1 ||
-                    (!isNew && saved.Version <= before.Version))
+                    (!isNew && saved.Version < before.Version))
                     throw new IOException("PDM не подтвердил возврат PDF в архив.");
+                // PDM may complete check-in without creating a version for unchanged content.
+                // Only in that case, confirm the archive already contains this exact result.
+                ownsCheckout = false;
+                if (!isNew && saved.Version == before.Version)
+                {
+                    string copy = Path.Combine(Path.GetDirectoryName(validatedPdf), Guid.NewGuid().ToString("N") + ".pdf");
+                    try
+                    {
+                        archive.ReadVersion(saved, copy);
+                        if (Hash(copy) != Hash(validatedPdf))
+                            throw new IOException("PDM не создал новую версию PDF, а содержимое архивной версии отличается от результата печати.");
+                    }
+                    finally { DeleteTemporary(copy); }
+                }
                 return saved;
             }
             catch (Exception error)

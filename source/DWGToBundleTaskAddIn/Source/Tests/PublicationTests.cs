@@ -34,6 +34,10 @@ internal static class PublicationTests
             File.WriteAllText(input,"NEXT VERSION");
             PdfPublication.Save(vault,output,input);
             Check(vault.Stored=="NEXT VERSION" && vault.File.Version==2 && !vault.File.Locked,"existing file new version");
+            vault.SuppressNewVersion=true;
+            PdfPublication.Save(vault,output,input);
+            Check(vault.File.Version==2 && !vault.File.Locked,"identical result succeeds without a new version");
+            vault.SuppressNewVersion=false;
             vault.FailRegisterEditedFile=true;
             File.WriteAllText(input,"BROKEN UPDATE");
             Fails(()=>PdfPublication.Save(vault,output,input),"failed checkin reported");
@@ -59,7 +63,7 @@ internal static class PublicationTests
             PdfPublication.SaveOutsideVault(outside,input,"vault/42");
             Fails(()=>PdfPublication.SaveOutsideVault(outside,input,"vault/43"),"different drawing cannot overwrite");
             PdfPublication.SaveOutsideVault(outside,input,"vault/42");
-            Check(File.ReadAllText(outside)=="BROKEN UPDATE","outside vault replaced and verified");
+            Check(File.ReadAllText(outside)=="NEXT VERSION","outside vault replaced and verified");
             string busy=Path.Combine(root,"drawing.pdf");
             using(ConversionLease.Acquire(busy,output))
             {
@@ -81,7 +85,8 @@ internal static class PublicationTests
         public ArchivePdf Find(string output) {return File==null?null:new ArchivePdf{Id=File.Id,FolderId=File.FolderId,Version=File.Version,Locked=File.Locked,LocalPath=local};}
         public ArchivePdf Add(string output,string validated) {Stored=System.IO.File.ReadAllText(validated);System.IO.File.WriteAllText(local,Stored);File=new ArchivePdf{Id=10,FolderId=2,Version=1,Locked=false,LocalPath=local};return Find(output);}
         public void UnregisterForEditing(ArchivePdf file) {if(DenyUnregistration)throw new IOException("Denied");File.Locked=true;System.IO.File.WriteAllText(local,Stored);}
-        public void RegisterEditedFile(ArchivePdf file) {if(FailRegisterEditedFile)throw new IOException("Commit failed");if(!SuppressNewVersion)File.Version++;File.Locked=false;Stored=System.IO.File.ReadAllText(local);}
+        public void RegisterEditedFile(ArchivePdf file) {if(FailRegisterEditedFile)throw new IOException("Commit failed");if(!SuppressNewVersion){File.Version++;Stored=System.IO.File.ReadAllText(local);}File.Locked=false;}
+        public void ReadVersion(ArchivePdf file,string destination) {System.IO.File.WriteAllText(destination,Stored);}
         public void CancelUnregistration(ArchivePdf file) {Undos++;File.Locked=false;System.IO.File.WriteAllText(local,Stored);}
 
     }
