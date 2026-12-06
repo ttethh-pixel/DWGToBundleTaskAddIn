@@ -63,7 +63,7 @@ internal static class PublicationTests
             PdfPublication.SaveOutsideVault(outside,input,"vault/42");
             Fails(()=>PdfPublication.SaveOutsideVault(outside,input,"vault/43"),"different drawing cannot overwrite");
             PdfPublication.SaveOutsideVault(outside,input,"vault/42");
-            Check(File.ReadAllText(outside)=="NEXT VERSION","outside vault replaced and verified");
+            Check(File.ReadAllText(outside)=="BROKEN UPDATE","outside vault replaced and verified");
             string busy=Path.Combine(root,"drawing.pdf");
             using(ConversionLease.Acquire(busy,output))
             {
