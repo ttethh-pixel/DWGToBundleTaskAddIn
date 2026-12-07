@@ -176,18 +176,6 @@ namespace DWGToBundleTaskAddIn
             return s;
         }
 
-        private IEdmFile5 CheckedInSource(FileItem f)
-        {
-            var file = _vault.GetObject(EdmObjectType.EdmObject_File, f.SourceFileId) as IEdmFile5;
-            if (file == null) throw new IOException("Исходник отсутствует в PDM.");
-            file.Refresh();
-            if (file.IsLocked || file.CurrentVersion < 1)
-                throw new IOException("Для конвертации требуется зарегистрированная версия DWG/DXF.");
-            if (f.SourceVersion != 0 && file.CurrentVersion != f.SourceVersion)
-                throw new IOException("Версия исходного чертежа изменилась. Повторите задачу для новой версии.");
-            return file;
-        }
-
         private void PlanOutputs(List<FileItem> files)
         {
             var outputs = new List<KeyValuePair<string, int>>();
@@ -195,7 +183,6 @@ namespace DWGToBundleTaskAddIn
             {
                 try
                 {
-                    f.SourceVersion = CheckedInSource(f).CurrentVersion;
                     f.OutputPath = ParseOutputPath(f.SourceFileId, f.SourceFolderId, Cfg.OutputFolder(_outTpl) + @"\<FileName>новый");
                     if (!IsFolderInVault(f.OutputPath))
                         throw new IOException("Папка результата вне хранилища PDM: " + f.OutputPath);
@@ -203,7 +190,7 @@ namespace DWGToBundleTaskAddIn
                         throw new IOException("Папка результата совпадает с папкой исходного чертежа: " + f.OutputPath);
                     outputs.Add(new KeyValuePair<string, int>(f.OutputPath, f.SourceFileId));
                 }
-                catch (Exception ex) { f.Error = "Определение версии чертежа и пути PDF. " + Describe(ex); }
+                catch (Exception ex) { f.Error = "Определение пути PDF. " + Describe(ex); }
             }
             var conflicts = PdfOwnership.ConflictingPaths(outputs);
             foreach (var f in files)
@@ -217,7 +204,12 @@ namespace DWGToBundleTaskAddIn
 
         private void GetSourceVersion(EdmCmd command, FileItem f, string temp)
         {
-            var file = CheckedInSource(f);
+            var file = _vault.GetObject(EdmObjectType.EdmObject_File, f.SourceFileId) as IEdmFile5;
+            if (file == null) throw new IOException("Исходник отсутствует в PDM.");
+            file.Refresh();
+            f.SourceVersion = file.CurrentVersion;
+            if (f.SourceVersion < 1)
+                throw new IOException("У исходного DWG/DXF ещё нет зарегистрированной версии.");
             object version = f.SourceVersion;
             string local = file.GetLocalPath(f.SourceFolderId);
             string name = Path.GetFileName(local);
@@ -229,6 +221,7 @@ namespace DWGToBundleTaskAddIn
                 throw new IOException("PDM не выдал временную копию версии " + f.SourceVersion + ": " + name);
             File.SetAttributes(f.SnapshotPath, File.GetAttributes(f.SnapshotPath) & ~FileAttributes.ReadOnly);
             f.SourcePath = local;
+            Logger.Log("Для печати получена архивная версия " + f.SourceVersion + ": " + local);
         }
 
         private bool CheckCancelOrSuspend()
@@ -283,7 +276,6 @@ namespace DWGToBundleTaskAddIn
                 if (_statusVar.Length == 0) return;
                 try
                 {
-                    CheckedInSource(f);
                     SourcePdfStatus.MarkRejected(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
                     f.Error += " В карточку исходника записано " + _statusVar + "=0.";
                 }
@@ -660,7 +652,6 @@ namespace DWGToBundleTaskAddIn
             {
                 try
                 {
-                    CheckedInSource(f);
                     SourcePdfStatus.MarkAccepted(_vault, f.SourceFileId, f.SourceFolderId, _statusVar);
                 }
                 catch (Exception ex)
@@ -675,7 +666,6 @@ namespace DWGToBundleTaskAddIn
             if (_transitionId <= 0) return;
             try
             {
-                CheckedInSource(f);
                 string info = SourceWorkflowTransition.Perform(_vault, f.SourceFileId, f.SourceFolderId,
                     _transitionId, "Выполнена конвертация в PDF");
                 Logger.Log(f.SourcePath + ": " + info);
@@ -701,13 +691,11 @@ namespace DWGToBundleTaskAddIn
                     Path.GetFileNameWithoutExtension(f.SourcePath) + ".pdf");
                 using (ConversionLease.Acquire(colorPath, f.OutputPath))
                 {
-                    stage = "Получение версии " + f.SourceVersion + " из PDM";
+                    stage = "Получение последней архивной версии DWG из PDM";
                     GetSourceVersion(command, f, temp);
                     ConvertOne(f, temp);
                     if (!f.Success) return;
                     f.Success = false;
-                    stage = "Проверка версии исходника перед публикацией";
-                    CheckedInSource(f);
                     stage = "Регистрация PDF в " + f.OutputPath;
                     var archive = new PdmPdfArchive(_vault, f.SourceFileId);
                     var saved = PdfPublication.Save(archive, f.OutputPath, f.TempPdf);
