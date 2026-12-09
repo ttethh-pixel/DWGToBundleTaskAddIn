@@ -4,7 +4,7 @@ using EPDM.Interop.epdm;
 
 namespace DWGToBundleTaskAddIn
 {
-    // Выполняет именованный переход рабочего процесса над исходным DWG/DXF сразу после
+    // Выполняет настроенный переход рабочего процесса над исходным DWG/DXF после
     // подтверждения публикации PDF (заменяет ненадёжный автопереход по переменной pdf).
     internal static class SourceWorkflowTransition
     {
@@ -19,8 +19,8 @@ namespace DWGToBundleTaskAddIn
 
             IEdmState5 state = file.CurrentState;
             string stateName = state == null ? "" : state.Name ?? "";
-            if (!Cfg.ShouldAttemptTransition(requestedId, stateName))
-                return "Переход «" + name + "» пропущен. Текущее состояние: «" + stateName + "».";
+            if (state == null)
+                throw new InvalidOperationException("У исходного DWG/DXF нет текущего состояния PDM.");
 
             List<IEdmTransition5> available = Collect(state);
 

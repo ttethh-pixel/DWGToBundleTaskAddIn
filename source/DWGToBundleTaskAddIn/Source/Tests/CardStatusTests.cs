@@ -44,9 +44,21 @@ internal static class CardStatusTests
         Check(rejected, "transition name cannot substitute for ID");
         Check(!Cfg.HasLegacyScript(null, DBNull.Value) && !Cfg.HasLegacyScript("", " "), "built-in tasks migrate automatically");
         Check(Cfg.HasLegacyScript("custom.bat", "") && Cfg.HasLegacyScript("", "@echo off"), "legacy overrides require confirmation");
-        Check(Cfg.ShouldAttemptTransition(125, "Для проверки новых PDF из DWG через задачу"), "allowed from review");
-        Check(!Cfg.ShouldAttemptTransition(125, "В работе") && !Cfg.ShouldAttemptTransition(125,null), "skip outside review");
-        Check(!Cfg.ShouldAttemptTransition(0, "Для проверки новых PDF из DWG через задачу"), "no ID skips even in review");
+        var target = new WorkflowState { ID = 2, Name = "Готово" };
+        var edge = new WorkflowTransition { ID = 125, ToState = target, Permitted = true };
+        v = new FakeVault { CurrentState = new WorkflowState { ID = 1, Name = "В работе", Outgoing = edge } };
+        SourceWorkflowTransition.Perform(v, 42, 7, 0, "");
+        Check(v.LastTransition == 0, "no configured ID does not change state");
+        rejected = false;
+        try { SourceWorkflowTransition.Perform(v, 42, 7, 126, ""); } catch (InvalidOperationException) { rejected = true; }
+        Check(rejected && v.LastTransition == 0, "ID absent from current state's outgoing transitions is not run");
+        edge.Permitted = false;
+        rejected = false;
+        try { SourceWorkflowTransition.Perform(v, 42, 7, 125, ""); } catch (UnauthorizedAccessException) { rejected = true; }
+        Check(rejected && v.LastTransition == 0, "PDM transition permission is respected");
+        edge.Permitted = true;
+        SourceWorkflowTransition.Perform(v, 42, 7, 125, "");
+        Check(v.LastTransition == 125 && v.CurrentState.ID == 2, "configured transition runs from a differently named state");
         return count;
     }
 }
@@ -60,12 +72,56 @@ namespace EPDM.Interop.epdm
     interface IEdmVault11 { void GetErrorString(int code,out string name,out string description); object GetObject(EdmObjectType type,int id); object CreateUtility(EdmUtility type); }
     interface IEdmVariableMgr5 { Variable GetVariable(string name); }
     class Variable { public int ID=9; public int Flags=8; }
-    interface IEdmFile5 { bool IsLocked {get;} IEdmStrLst5 GetConfigurations(ref object version); object GetEnumeratorVariable(); }
+    interface IEdmFile5
+    {
+        bool IsLocked { get; }
+        IEdmState5 CurrentState { get; }
+        void Refresh();
+        void ChangeState(ref object state, int folder, string comment, int hwnd, int flags);
+        IEdmStrLst5 GetConfigurations(ref object version);
+        object GetEnumeratorVariable();
+    }
+    interface IEdmFile13 { void ChangeState3(ref object state, ref object transition, int folder, string comment, int hwnd, int flags, string password); }
+    enum EdmStateFlags { EdmState_Simple }
+    interface IEdmPos5 { bool IsNull { get; } }
+    interface IEdmState5
+    {
+        int ID { get; }
+        string Name { get; }
+        IEdmPos5 GetFirstTransitionPosition(bool outgoing);
+        object GetNextTransition(IEdmPos5 position);
+    }
+    interface IEdmTransition5
+    {
+        int ID { get; }
+        string Name { get; }
+        int ToStateID { get; }
+        IEdmState5 ToState { get; }
+        bool CheckPermission();
+    }
+    class WorkflowState : IEdmState5
+    {
+        public int ID { get; set; }
+        public string Name { get; set; }
+        public WorkflowTransition Outgoing;
+        private sealed class Cursor : IEdmPos5 { public bool IsNull { get; set; } }
+        public IEdmPos5 GetFirstTransitionPosition(bool outgoing) { return new Cursor { IsNull = !outgoing || Outgoing == null }; }
+        public object GetNextTransition(IEdmPos5 position) { ((Cursor)position).IsNull = true; return Outgoing; }
+    }
+    class WorkflowTransition : IEdmTransition5
+    {
+        public int ID { get; set; }
+        public string Name { get { return "PDF готов"; } }
+        public int ToStateID { get { return ToState.ID; } }
+        public IEdmState5 ToState { get; set; }
+        public bool Permitted;
+        public bool CheckPermission() { return Permitted; }
+    }
     interface IEdmStrLst5 { Position GetHeadPosition(); string GetNext(Position pos); }
     class Position { public int Index; public bool IsNull { get {return Index>=2;} } }
     interface IEdmBatchUpdate2 { void SetVar(int file,int variable,ref object value,string config,int flags); int CommitUpdate(out EdmBatchError2[] errors,object cb); }
     interface IEdmEnumeratorVariable10 { bool GetVar2(string variable,string config,int folder,out object value); void CloseFile(bool flush); }
-    class FakeVault : IEdmVault11, IEdmVariableMgr5, IEdmFile5, IEdmBatchUpdate2, IEdmEnumeratorVariable10, IEdmStrLst5
+    class FakeVault : IEdmVault11, IEdmVariableMgr5, IEdmFile5, IEdmFile13, IEdmBatchUpdate2, IEdmEnumeratorVariable10, IEdmStrLst5
     {
         public bool MissingFile,MissingVar,Locked,Committed,Closed,ThrowOnCommit; public bool ReadFound=true;
         public int Flags=8,CommitErrors,WrittenFile,WrittenVar,WrittenFlags,Verified; public object WrittenValue,ReturnedValue=0;
@@ -74,6 +130,18 @@ namespace EPDM.Interop.epdm
         public object CreateUtility(EdmUtility type) {return this;}
         public Variable GetVariable(string name) {if(name!="pdf") throw new Exception("wrong variable"); return MissingVar?null:new Variable{Flags=Flags};}
         public bool IsLocked {get{return Locked;}}
+        public IEdmState5 CurrentState { get; set; }
+        public int LastTransition;
+        public void Refresh() { }
+        public void ChangeState(ref object state, int folder, string comment, int hwnd, int flags) { throw new NotSupportedException(); }
+        public void ChangeState3(ref object state, ref object transition, int folder, string comment, int hwnd, int flags, string password)
+        {
+            var edge = ((WorkflowState)CurrentState).Outgoing;
+            if ((int)transition != edge.ID || (int)state != edge.ToStateID || folder != 7)
+                throw new InvalidOperationException("Unexpected PDM transition");
+            LastTransition = (int)transition;
+            CurrentState = edge.ToState;
+        }
         public IEdmStrLst5 GetConfigurations(ref object version) {return this;}
         public object GetEnumeratorVariable() {return this;}
         public Position GetHeadPosition() {return new Position();}

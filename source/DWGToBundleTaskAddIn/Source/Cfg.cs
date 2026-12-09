@@ -52,13 +52,6 @@ namespace DWGToBundleTaskAddIn
                 !string.IsNullOrWhiteSpace(Convert.ToString(script));
         }
 
-        public static bool ShouldAttemptTransition(int transitionId, string state)
-        {
-            if (transitionId <= 0) return false;
-            string current = string.Join(" ", (state ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
-            return string.Equals(current, "Для проверки новых PDF из DWG через задачу", StringComparison.OrdinalIgnoreCase);
-        }
-
         public static int ReadTransitionId(object value)
         {
             string text = Convert.ToString(value).Trim();

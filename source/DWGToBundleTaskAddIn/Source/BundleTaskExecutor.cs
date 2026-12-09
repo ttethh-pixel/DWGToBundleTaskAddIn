@@ -644,7 +644,12 @@ namespace DWGToBundleTaskAddIn
 
         private void CompletePublishedFile(FileItem f)
         {
-            try { LinkPdfToSource(f.SourceFileId, f.SourceFolderId, f.OutputPath); }
+            bool linked = false;
+            try
+            {
+                LinkPdfToSource(f.SourceFileId, f.SourceFolderId, f.OutputPath);
+                linked = true;
+            }
             catch (Exception ex) { Warn(f, "Связь PDF с DWG не создана. " + Describe(ex)); }
 
             RecordConversion(f);
@@ -657,13 +662,15 @@ namespace DWGToBundleTaskAddIn
                 catch (Exception ex)
                 {
                     Warn(f, "Не удалось записать " + _statusVar + "=1. " + Describe(ex));
-                    if (_transitionId > 0)
-                        Warn(f, "Переход ID " + _transitionId + " пропущен после ошибки записи признака.");
-                    return;
                 }
             }
 
             if (_transitionId <= 0) return;
+            if (!linked)
+            {
+                Warn(f, "Переход ID " + _transitionId + " пропущен: связь PDF с DWG не подтверждена.");
+                return;
+            }
             try
             {
                 string info = SourceWorkflowTransition.Perform(_vault, f.SourceFileId, f.SourceFolderId,
